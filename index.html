@@ -1,0 +1,1179 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Centrum zarządzania</title>
+
+  <style>
+    /* =========================================================
+       1. MOTYW (kolory, odstępy) – zmieniaj tylko tutaj
+       ========================================================= */
+    :root {
+      --bg: #f3f5f9;
+      --surface: #ffffff;
+      --surface-inner: #f7f9fc;
+      --border: #e2e7ef;
+      --text: #0f172a;
+      --muted: #64748b;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.12);
+      --error: #dc2626;
+      --positive: #15803d;
+      --positive-soft: rgba(21, 128, 61, 0.12);
+      --negative: #dc2626;
+      --negative-soft: rgba(220, 38, 38, 0.12);
+      --warning: #b45309;
+      --warning-soft: rgba(180, 83, 9, 0.12);
+      --radius-lg: 18px;
+      --radius-md: 12px;
+      --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 30px rgba(15, 23, 42, 0.06);
+      --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1120;
+        --surface: #111a2e;
+        --surface-inner: #0d1526;
+        --border: #22304d;
+        --text: #e5ebf5;
+        --muted: #93a1b8;
+        --accent: #60a5fa;
+        --accent-soft: rgba(96, 165, 250, 0.16);
+        --error: #f87171;
+        --positive: #4ade80;
+        --positive-soft: rgba(74, 222, 128, 0.14);
+        --negative: #f87171;
+        --negative-soft: rgba(248, 113, 113, 0.16);
+        --warning: #fbbf24;
+        --warning-soft: rgba(251, 191, 36, 0.14);
+        --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+        color-scheme: dark; /* ciemne kontrolki przeglądarki, np. ikona kalendarza */
+      }
+    }
+
+    /* =========================================================
+       2. UKŁAD STRONY
+       ========================================================= */
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .page {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 40px 16px 48px;
+    }
+
+    .page__header { margin-bottom: 28px; }
+
+    .page__title {
+      margin: 0;
+      font-size: clamp(1.5rem, 4vw, 2rem);
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .page__subtitle { margin: 4px 0 0; color: var(--muted); }
+
+    /* Pasek pod tytułem: stan zapisu + otwieranie w nowej karcie / na pełnym ekranie */
+    .page__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; }
+    .page__meta .sync-status { margin-top: 0; }
+    .page__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+    @media (max-width: 480px) { .page__actions { margin-left: 0; } }
+    a.button { display: inline-flex; align-items: center; text-decoration: none; }
+    :fullscreen { overflow-y: auto; background: var(--bg); }
+
+    .sync-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 12px;
+      padding: 4px 12px;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--muted);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+    }
+
+    .sync-status::before {
+      content: "";
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .sync-status.is-synced { color: var(--positive); }
+    .sync-status.is-connecting,
+    .sync-status.is-saving { color: var(--accent); }
+    .sync-status.is-offline,
+    .sync-status.is-error { color: var(--warning); }
+
+    .blocks { display: grid; gap: 20px; }
+
+    .page__footer {
+      margin-top: 28px;
+      font-size: 0.875rem;
+      color: var(--muted);
+      text-align: center;
+    }
+
+    .notice {
+      margin-bottom: 20px;
+      padding: 12px 16px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--error);
+      color: var(--error);
+      background: var(--surface);
+    }
+
+    /* =========================================================
+       3. KOMPONENT: BLOK (karta)
+       ========================================================= */
+    .block {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow);
+      padding: 24px;
+    }
+
+    .block--primary { border-top: 4px solid var(--accent); }
+
+    .block__title {
+      margin: 0 0 16px;
+      font-size: 1.125rem;
+      font-weight: 650;
+    }
+
+    /* Podbloki (np. RSPS i SDCA) wewnątrz bloku nadrzędnego */
+    .block__children {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+      margin-top: 20px;
+    }
+
+    .block--child {
+      background: var(--surface-inner);
+      box-shadow: none;
+      padding: 18px;
+      border-radius: var(--radius-md);
+    }
+
+    .block--child .block__title {
+      display: inline-block;
+      margin-bottom: 12px;
+      padding: 2px 10px;
+      font-size: 0.8125rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-radius: 999px;
+    }
+
+    /* =========================================================
+       4. KOMPONENT: POLE KWOTY
+       ========================================================= */
+    .field { display: block; }
+
+    .field__label {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 0.875rem;
+      color: var(--muted);
+    }
+
+    .field__control {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+
+    .field__control:focus-within {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 4px var(--accent-soft);
+    }
+
+    .field__input {
+      flex: 1;
+      width: 0; /* szerokość nadaje flex: 1 – inaczej pole rozpycha stronę na telefonie */
+      min-width: 0;
+      padding: 12px 0;
+      border: 0;
+      outline: none;
+      background: transparent;
+      color: var(--text);
+      font: inherit;
+      font-size: 1.125rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .field--large .field__input { font-size: clamp(1.5rem, 5vw, 2rem); padding: 14px 0; }
+
+    .field__input::placeholder { color: var(--muted); opacity: 0.6; font-weight: 400; }
+
+    .field__suffix { color: var(--muted); font-weight: 600; }
+
+    .field__error {
+      display: block;
+      min-height: 1.25em;
+      margin-top: 6px;
+      font-size: 0.8125rem;
+      color: var(--error);
+    }
+
+    .field.is-invalid .field__control { border-color: var(--error); }
+
+    /* Pole liczone automatycznie (tylko do odczytu) */
+    .field--readonly .field__control { background: transparent; border-style: dashed; }
+    .field--readonly .field__control:focus-within { border-color: var(--border); box-shadow: none; }
+    .field--readonly .field__input { cursor: default; }
+
+    .field__hint {
+      display: block;
+      margin-top: 6px;
+      font-size: 0.8125rem;
+      color: var(--muted);
+    }
+    .field.is-invalid .field__control:focus-within { box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.15); }
+
+    /* =========================================================
+       5. KOMPONENT: ROZDYSPONOWANIE (np. RSPS: Assets / Alts)
+       ========================================================= */
+    .alloc {
+      display: grid;
+      gap: 20px;
+      margin-top: 20px;
+      padding: 18px;
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+    }
+
+    .alloc__header { display: grid; gap: 4px; }
+
+    .alloc__title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 0;
+      font-size: 1.0625rem;
+      font-weight: 650;
+    }
+
+    .alloc__badge {
+      padding: 2px 10px;
+      font-size: 0.8125rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-radius: 999px;
+    }
+
+    .alloc__base { margin: 0; font-size: 0.875rem; color: var(--muted); }
+    .alloc__base strong { color: var(--text); font-variant-numeric: tabular-nums; }
+
+    .alloc__summary {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 12px;
+      padding: 12px 14px;
+      background: var(--surface);
+      border: 1px solid var(--warning);
+      border-radius: var(--radius-md);
+    }
+
+    .alloc__summary-label { font-size: 0.875rem; color: var(--muted); }
+    .alloc__summary-value { font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+    .alloc__summary-note {
+      padding: 3px 10px;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--warning);
+      background: var(--warning-soft);
+      border-radius: 999px;
+    }
+
+    .alloc__summary.is-complete { border-color: var(--positive); }
+    .alloc__summary.is-complete .alloc__summary-note { color: var(--positive); background: var(--positive-soft); }
+
+    .alloc__group-title {
+      margin: 0 0 8px;
+      font-size: 0.8125rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .alloc__head,
+    .alloc__row {
+      display: grid;
+      grid-template-columns: minmax(56px, 0.7fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.1fr) minmax(0, 1.3fr);
+      column-gap: 10px;
+      align-items: center;
+    }
+
+    .alloc__head { padding-bottom: 6px; font-size: 0.75rem; color: var(--muted); }
+    .alloc__row { padding: 8px 0; border-top: 1px solid var(--border); }
+    .alloc__cell { min-width: 0; }
+    .alloc__cell-label { display: none; }
+    .alloc__name { font-weight: 700; letter-spacing: 0.02em; }
+    .alloc__amount { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+    .alloc__rotation { font-size: 0.875rem; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .alloc__rotation.is-buy { color: var(--positive); }
+    .alloc__rotation.is-sell { color: var(--negative); }
+
+    .alloc__errors {
+      grid-column: 1 / -1;
+      display: grid;
+      gap: 2px;
+      padding-top: 6px;
+      font-size: 0.8125rem;
+      color: var(--error);
+    }
+
+    .alloc__errors[hidden],
+    .alloc__error:empty { display: none; }
+
+    /* Przycisk + okno wklejania sygnałów */
+    .alloc__actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 12px;
+    }
+
+    .alloc__actions-status { font-size: 0.875rem; color: var(--positive); }
+
+    .button {
+      padding: 8px 14px;
+      border: 1px solid var(--accent);
+      border-radius: 10px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font: inherit;
+      font-size: 0.875rem;
+      font-weight: 650;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .button:hover { background: var(--accent); color: var(--surface); }
+    .button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .button:disabled:hover { background: var(--accent-soft); color: var(--accent); }
+    .button--ghost { border-color: var(--border); background: transparent; color: var(--text); }
+    .button--ghost:hover { background: var(--surface-inner); color: var(--text); }
+
+    .dialog {
+      width: min(520px, calc(100vw - 32px));
+      max-height: calc(100vh - 32px);
+      padding: 0;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: var(--shadow);
+    }
+
+    .dialog::backdrop { background: rgba(15, 23, 42, 0.5); }
+    .dialog__form { display: grid; gap: 12px; padding: 20px; }
+    .dialog__title { margin: 0; font-size: 1.125rem; font-weight: 650; }
+    .dialog__hint { margin: 0; font-size: 0.875rem; color: var(--muted); }
+    .dialog__label { font-size: 0.875rem; color: var(--muted); }
+
+    .dialog__textarea {
+      width: 100%;
+      min-height: 160px;
+      resize: vertical;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: var(--surface-inner);
+      color: var(--text);
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-size: 0.875rem;
+      line-height: 1.5;
+    }
+
+    .dialog__textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+    .dialog__preview { display: grid; gap: 8px; max-height: 28vh; overflow: auto; font-size: 0.875rem; }
+    .dialog__preview p { margin: 0; }
+    .dialog__note { color: var(--warning); }
+    .dialog__danger { color: var(--negative); font-weight: 600; }
+    .dialog__muted { color: var(--muted); }
+    .dialog__chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .dialog__actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+    .signal-chip { padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; }
+    .signal-chip--long { color: var(--positive); background: var(--positive-soft); }
+    .signal-chip--short { color: var(--negative); background: var(--negative-soft); }
+    .signal-chip--none { color: var(--text); background: var(--surface-inner); }
+
+    /* Przełącznik sygnału LONG / SHORT */
+    .signal {
+      display: inline-flex;
+      gap: 2px;
+      padding: 2px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+    }
+
+    .signal__option {
+      padding: 4px 8px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+    }
+
+    .signal__option:hover { color: var(--text); }
+    .signal__option:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .signal__option--long[aria-pressed="true"] { color: var(--positive); background: var(--positive-soft); }
+    .signal__option--short[aria-pressed="true"] { color: var(--negative); background: var(--negative-soft); }
+
+    /* Małe pole liczbowe w wierszach tabeli */
+    .compact-input {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+
+    .compact-input:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .compact-input.is-invalid { border-color: var(--error); }
+
+    .compact-input__field {
+      flex: 1;
+      width: 0; /* szerokość nadaje flex: 1 – inaczej pole rozpycha wiersz na wąskim ekranie */
+      min-width: 0;
+      padding: 8px 0;
+      border: 0;
+      outline: none;
+      background: transparent;
+      color: var(--text);
+      font: inherit;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .compact-input__field::placeholder { color: var(--muted); opacity: 0.6; font-weight: 400; }
+    .compact-input__suffix { font-size: 0.875rem; color: var(--muted); }
+
+    @media (max-width: 640px) {
+      .alloc { padding: 14px; }
+      .alloc__head { display: none; }
+
+      .alloc__row {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-areas:
+          "name signal"
+          "percent current"
+          "target rotation"
+          "errors errors";
+        gap: 8px 10px;
+        padding: 12px 0;
+      }
+
+      .alloc__cell--name { grid-area: name; }
+      .alloc__cell--signal { grid-area: signal; justify-self: end; }
+      .alloc__cell--percent { grid-area: percent; }
+      .alloc__cell--current { grid-area: current; }
+      .alloc__cell--target { grid-area: target; }
+      .alloc__cell--rotation { grid-area: rotation; }
+      .alloc__errors { grid-area: errors; padding-top: 0; }
+
+      .alloc__cell-label { display: block; margin-bottom: 2px; font-size: 0.75rem; color: var(--muted); }
+    }
+
+    /* =========================================================
+       6. KOMPONENT: ZAKŁADKI (np. RSPS / SDCA)
+       ========================================================= */
+    .tabs { display: grid; gap: 20px; margin-top: 20px; }
+
+    .tabs__list {
+      display: flex;
+      gap: 4px;
+      padding: 4px;
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+    }
+
+    .tabs__tab {
+      flex: 1;
+      padding: 10px 16px;
+      border: 0;
+      border-radius: 9px;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .tabs__tab:hover { color: var(--text); }
+    .tabs__tab[aria-selected="true"] { background: var(--surface); color: var(--accent); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12); }
+    .tabs__tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .tabs__panel[hidden] { display: none; }
+
+    /* =========================================================
+       9. NAWIGACJA CENTRUM ZARZĄDZANIA + LISTA ZADAŃ
+       ========================================================= */
+    .app-nav { margin-bottom: 20px; }
+    .app-view[hidden] { display: none; }
+    .app-nav[hidden] { display: none; }
+
+    /* Strona główna: zadania na dziś + przejścia do widoków */
+    .home-today { display: grid; gap: 12px; }
+    .home-today .block__title { margin: 0; }
+    .home-task { grid-template-columns: minmax(0, 1fr); }
+    .home-nav { display: grid; gap: 12px; margin-top: 20px; }
+    .home-nav__link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 18px 20px;
+      font-size: 1.0625rem;
+      font-weight: 650;
+      color: var(--text);
+      text-decoration: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow);
+      transition: border-color 0.15s, color 0.15s;
+    }
+    .home-nav__link:hover { color: var(--accent); border-color: var(--accent); }
+    .home-nav__link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .back-link { display: inline-flex; align-items: center; gap: 8px; }
+
+    .tasks { display: grid; gap: 20px; }
+    .tasks .block__title { margin: 0; }
+    .tasks__header { display: grid; gap: 4px; }
+    .tasks__summary { margin: 0; font-size: 0.875rem; color: var(--muted); }
+    .tasks__summary .is-overdue { color: var(--negative); font-weight: 600; }
+
+    .tasks__form {
+      display: grid;
+      gap: 4px;
+      padding: 14px;
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+    }
+
+    .tasks__form-fields {
+      display: grid;
+      grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr);
+      align-items: start;
+      gap: 0 12px;
+    }
+
+    .tasks__form .field__label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tasks__form .compact-input { min-height: 44px; }
+
+    .tasks__list { display: grid; }
+
+    .task {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 10px;
+      border-top: 1px solid var(--border);
+      border-left: 3px solid transparent;
+    }
+
+    .task:first-child { border-top-color: transparent; }
+    .task.is-overdue { background: var(--negative-soft); border-left-color: var(--negative); border-radius: 8px; }
+    .task.is-today { border-left-color: var(--warning); }
+    .task.is-editing { background: var(--accent-soft); border-radius: 8px; }
+
+    .task__check { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+    .task__body { display: grid; gap: 2px; min-width: 0; }
+    .task__title { font-weight: 600; overflow-wrap: anywhere; }
+    .task.is-done .task__title { font-weight: 500; color: var(--muted); text-decoration: line-through; }
+
+    .task__meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 8px;
+      font-size: 0.8125rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .task__chip { padding: 1px 8px; border-radius: 999px; font-weight: 600; color: var(--muted); background: var(--surface-inner); }
+    .task.is-overdue .task__chip { color: var(--surface); background: var(--negative); }
+    .task.is-today .task__chip { color: var(--warning); background: var(--warning-soft); }
+
+    .tasks__empty { margin: 0; padding: 12px 0; font-size: 0.875rem; color: var(--muted); }
+    .tasks__done[hidden] { display: none; }
+    .tasks__done summary { cursor: pointer; font-size: 0.875rem; font-weight: 600; color: var(--accent); }
+    .tasks__done .tasks__list { margin-top: 8px; }
+
+    /* Podział łącznej wartości portfela (zakładki RSPS i SDCA) */
+    .split { max-width: 340px; margin-top: 4px; }
+    .split__note { display: block; margin-top: 6px; font-size: 0.8125rem; color: var(--muted); }
+
+    /* Pole opisu w formularzu zadania */
+    .tasks__form-field--wide { grid-column: 1 / -1; }
+    .compact-input--textarea { align-items: stretch; padding: 0; }
+    .compact-input--textarea .compact-input__field {
+      width: 100%;
+      min-height: 76px;
+      padding: 10px 12px;
+      font-weight: 400;
+      line-height: 1.5;
+      resize: vertical;
+    }
+
+    /* =========================================================
+       10. KALENDARZ ZADAŃ + OKNO ZADANIA
+       ========================================================= */
+    .cal { display: grid; gap: 10px; }
+    .cal__header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+    .cal__header .alloc__group-title { margin: 0; }
+    .cal__nav { display: flex; align-items: center; gap: 6px; }
+    .cal__month { min-width: 9.5em; font-weight: 650; text-align: center; }
+
+    .cal__weekdays,
+    .cal__grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+    .cal__weekdays span { font-size: 0.75rem; font-weight: 600; color: var(--muted); text-align: center; }
+
+    .cal__cell {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+      min-height: 96px;
+      padding: 4px;
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+
+    .cal__cell.is-other { background: transparent; }
+    .cal__cell.is-other .cal__date { color: var(--muted); }
+    .cal__cell.is-today { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+
+    .cal__date {
+      align-self: flex-start;
+      padding: 1px 6px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text);
+      font: inherit;
+      font-size: 0.8125rem;
+      font-weight: 650;
+      font-variant-numeric: tabular-nums;
+    }
+
+    button.cal__date { cursor: pointer; }
+    button.cal__date:hover { background: var(--accent-soft); color: var(--accent); }
+    .cal__cell.is-today .cal__date { color: var(--accent); }
+
+    .cal__tasks { display: grid; gap: 2px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+    .cal__tasks li { min-width: 0; } /* długa nazwa zadania nie wychodzi poza dzień */
+
+    .cal__task {
+      display: flex;
+      gap: 4px;
+      width: 100%;
+      min-width: 0;
+      padding: 2px 6px;
+      border: 0;
+      border-left: 3px solid var(--accent);
+      border-radius: 4px;
+      background: var(--surface);
+      color: var(--text);
+      font: inherit;
+      font-size: 0.75rem;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .cal__task:hover { background: var(--accent-soft); }
+    .cal__task:focus-visible,
+    .cal__date:focus-visible,
+    .cal__more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .cal__time { flex: none; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .cal__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cal__task.is-overdue { border-left-color: var(--negative); background: var(--negative-soft); }
+    .cal__task.is-today { border-left-color: var(--warning); }
+    .cal__task.is-done { border-left-color: var(--border); color: var(--muted); }
+    .cal__task.is-done .cal__title { text-decoration: line-through; }
+
+    .cal__more {
+      align-self: flex-start;
+      padding: 0 6px;
+      border: 0;
+      background: transparent;
+      color: var(--accent);
+      font: inherit;
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .cal__undated { display: grid; gap: 6px; }
+    .cal__undated[hidden] { display: none; }
+    .cal__undated .alloc__group-title { margin: 0; }
+    .cal__undated .cal__tasks { display: flex; flex-wrap: wrap; gap: 6px; }
+    .cal__undated .cal__task { width: auto; max-width: 100%; }
+
+    /* Okna: zadanie (powiększone) i lista zadań z jednego dnia */
+    .task-dialog__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .task-dialog__head .dialog__title { overflow-wrap: anywhere; }
+    .task-dialog__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; font-size: 0.875rem; color: var(--muted); }
+    .task-dialog__meta .task__chip { font-size: 0.8125rem; }
+    .task-dialog__meta.is-overdue .task__chip { color: var(--surface); background: var(--negative); }
+    .task-dialog__meta.is-today .task__chip { color: var(--warning); background: var(--warning-soft); }
+
+    .task-dialog__description {
+      max-height: 45vh;
+      overflow-y: auto;
+      padding: 10px 12px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+    }
+
+    .task-dialog__description.is-empty { color: var(--muted); font-style: italic; }
+    .task-dialog__editor { display: grid; gap: 4px; }
+    .task-dialog__editor[hidden] { display: none; }
+    .task-dialog .dialog__textarea { min-height: 150px; font-family: inherit; font-size: 0.9375rem; }
+    .task-dialog .dialog__actions { flex-wrap: wrap; align-items: center; }
+    .task-dialog .alloc__actions-status { margin-right: auto; }
+    .day-dialog__list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+    .day-dialog__list .cal__task { padding: 8px 10px; font-size: 0.875rem; }
+    .day-dialog__list .cal__title { white-space: normal; overflow-wrap: anywhere; }
+
+    @media (max-width: 640px) {
+      .cal__weekdays,
+      .cal__grid { gap: 2px; }
+      .cal__cell { align-items: center; min-height: 52px; padding: 3px 2px; }
+      /* Cały dzień z zadaniami jest przyciskiem – otwiera listę zadań tego dnia */
+      .cal__cell.has-tasks button.cal__date {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: flex-start;
+        justify-content: center;
+        width: 100%;
+        padding-top: 4px;
+        border-radius: 8px;
+      }
+      .cal__cell .cal__tasks {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 3px;
+        margin-top: 20px;
+        pointer-events: none;
+      }
+      .cal__cell .cal__task { width: 7px; height: 7px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); }
+      .cal__cell .cal__task > span { display: none; }
+      .cal__cell .cal__task.is-overdue { background: var(--negative); }
+      .cal__cell .cal__task.is-today { background: var(--warning); }
+      .cal__cell .cal__task.is-done { background: var(--border); }
+      .cal__cell .cal__more { display: none; }
+      .cal__month { min-width: 0; }
+    }
+
+
+    @media (max-width: 640px) {
+      .tasks__form-fields { grid-template-columns: minmax(0, 1fr); }
+      .task { grid-template-columns: auto minmax(0, 1fr); }
+      .task .sdca__actions { grid-column: 2; justify-content: flex-start; }
+    }
+
+    /* Podblok pokazany jako zawartość zakładki – bez własnej karty */
+    .block--tab { padding: 0; background: none; border: 0; border-radius: 0; box-shadow: none; }
+
+    /* =========================================================
+       7. KOMPONENT: ALOKACJE SDCA
+       ========================================================= */
+    .sdca__stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
+    }
+
+    .sdca__stat {
+      display: grid;
+      gap: 2px;
+      min-width: 0;
+      padding: 12px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+    }
+
+    .sdca__stat-label { font-size: 0.8125rem; color: var(--muted); }
+    .sdca__stat-value { font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .sdca__stat-note { font-size: 0.8125rem; color: var(--muted); }
+    .sdca__stat-note:empty { display: none; }
+
+    .sdca__stat.is-over { border-color: var(--negative); background: var(--negative-soft); }
+    .sdca__stat.is-over .sdca__stat-value,
+    .sdca__stat.is-over .sdca__stat-note { color: var(--negative); }
+    .sdca__stat.is-over .sdca__stat-note { font-weight: 600; }
+
+    .sdca__form {
+      display: grid;
+      gap: 4px;
+      padding: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+    }
+
+    .sdca__form .alloc__group-title { margin-bottom: 4px; }
+
+    .sdca__form-fields {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr);
+      align-items: start;
+      gap: 0 12px;
+    }
+
+    /* Ten sam układ w każdej kolumnie: etykieta (1 linia) / pole (ta sama wysokość) / podpis */
+    .sdca__form .field__label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sdca__form .compact-input { min-height: 44px; }
+
+    .compact-input--readonly { background: transparent; border-style: dashed; }
+
+    .sdca__form-field { min-width: 0; }
+
+    /* Wynik w formularzu: ile kupić (wygląda jak pole tylko do odczytu) */
+    .sdca__buy-value {
+      flex: 1;
+      min-width: 0;
+      font-size: 1.125rem;
+      font-weight: 700;
+      color: var(--positive);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .sdca__buy-value.is-empty { color: var(--muted); font-weight: 600; }
+    .sdca__buy-value.is-percent { color: var(--accent); }
+    .sdca__buy-value.is-over { color: var(--negative); }
+    .sdca__mode { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; }
+    .sdca__mode .field__label { margin: 0; }
+
+    /* Podpis pod kwotą – w tym samym miejscu i rozmiarze co komunikaty błędów pod polami */
+    .sdca__buy-note {
+      display: block;
+      min-height: 1.25em;
+      margin-top: 6px;
+      font-size: 0.8125rem;
+      color: var(--muted);
+    }
+    .sdca__form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+
+    .sdca__head,
+    .sdca__row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.3fr) 9.5rem;
+      column-gap: 12px;
+      align-items: center;
+    }
+
+    .sdca__head { padding-bottom: 6px; font-size: 0.75rem; color: var(--muted); }
+    .sdca__row { padding: 10px 0; border-top: 1px solid var(--border); }
+    .sdca__row.is-editing { margin: 0 -8px; padding: 10px 8px; background: var(--accent-soft); border-radius: 8px; }
+    .sdca__share { display: grid; }
+    .sdca__percent { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--accent); }
+    .sdca__percent.is-over { color: var(--negative); }
+    .sdca__percent-base { font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .sdca__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
+    .sdca__confirm { font-size: 0.8125rem; font-weight: 600; color: var(--negative); }
+    .sdca__empty { margin: 0; padding: 12px 0; font-size: 0.875rem; color: var(--muted); }
+
+    .button--small { padding: 4px 10px; font-size: 0.8125rem; border-radius: 8px; }
+    .button--danger { border-color: var(--negative); background: var(--negative-soft); color: var(--negative); }
+    .button--danger:hover { background: var(--negative); color: var(--surface); }
+
+    @media (max-width: 640px) {
+      .sdca__form-fields { grid-template-columns: minmax(0, 1fr); }
+      .sdca__head { display: none; }
+
+      .sdca__row {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-areas:
+          "date amount"
+          "percent percent"
+          "actions actions";
+        gap: 8px 10px;
+      }
+
+      .alloc__cell--date { grid-area: date; }
+      .alloc__cell--amount { grid-area: amount; }
+      .alloc__cell--percent { grid-area: percent; }
+      .alloc__cell--actions { grid-area: actions; }
+      .sdca__actions { justify-content: flex-start; }
+    }
+
+    /* =========================================================
+       8. KOMPONENT: WYNIKI PORTFELA (wykres)
+       ========================================================= */
+    .perf__controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+
+    /* Wartość live (ceny CoinGecko) */
+    .alloc__live { display: block; margin-top: 3px; font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .alloc__live:empty { display: none; }
+    .alloc__live .is-up,
+    .sdca__live .is-up { color: var(--positive); font-weight: 600; }
+    .alloc__live .is-down,
+    .sdca__live .is-down { color: var(--negative); font-weight: 600; }
+    .sdca__live { display: block; margin-top: 2px; font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .sdca__live:empty { display: none; }
+    .live__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+    .live__message { margin: 0; font-size: 0.875rem; color: var(--warning); }
+    .live__message:empty { display: none; }
+    .sdca__stat.is-up .sdca__stat-note { color: var(--positive); font-weight: 600; }
+    .sdca__stat.is-down .sdca__stat-note { color: var(--negative); font-weight: 600; }
+
+    .segmented {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 2px;
+      padding: 3px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    .segmented__option {
+      padding: 5px 10px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 0.8125rem;
+      font-weight: 650;
+      cursor: pointer;
+    }
+
+    .segmented__option:hover { color: var(--text); }
+    .segmented__option[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+    .segmented__option:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+    @media (max-width: 480px) {
+      .perf__controls .segmented { display: flex; flex-wrap: nowrap; width: 100%; overflow-x: auto; }
+      .perf__controls .segmented__option { flex: 1 1 auto; padding: 5px 6px; white-space: nowrap; }
+    }
+
+    .perf__summary { display: grid; gap: 2px; }
+    .perf__value { font-size: 1.75rem; font-weight: 700; letter-spacing: -0.01em; }
+    .perf__change { font-size: 0.875rem; font-weight: 600; color: var(--muted); }
+    .perf__change.is-up { color: var(--positive); }
+    .perf__change.is-down { color: var(--negative); }
+
+    .perf__chart { position: relative; min-width: 0; border-radius: var(--radius-md); }
+    .perf__chart[hidden] { display: none; }
+    .perf__chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+    .perf__chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+
+    .perf__grid { stroke: var(--border); stroke-width: 1; shape-rendering: crispEdges; }
+    .perf__tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+    .perf__area { fill: var(--accent); fill-opacity: 0.1; }
+    .perf__line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+    .perf__dot { fill: var(--accent); stroke: var(--surface-inner); stroke-width: 2; }
+    .perf__crosshair { stroke: var(--muted); stroke-width: 1; shape-rendering: crispEdges; }
+    .perf__hit { fill: transparent; cursor: crosshair; touch-action: pan-y; }
+
+    .perf__tooltip {
+      position: absolute;
+      top: 0;
+      z-index: 2;
+      min-width: 160px;
+      padding: 8px 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: var(--shadow);
+      font-size: 0.8125rem;
+      pointer-events: none;
+    }
+
+    .perf__tooltip[hidden] { display: none; }
+    .perf__tooltip-date { margin-bottom: 4px; color: var(--muted); }
+    .perf__tooltip-row { display: flex; align-items: center; gap: 8px; }
+    .perf__tooltip-key { flex: none; width: 12px; height: 2px; border-radius: 1px; background: var(--border); }
+    .perf__tooltip-row.is-active .perf__tooltip-key { background: var(--accent); }
+    .perf__tooltip-value { font-weight: 700; font-variant-numeric: tabular-nums; }
+    .perf__tooltip-label { color: var(--muted); }
+
+    .perf__note { margin: 0; font-size: 0.875rem; color: var(--muted); }
+    .perf__note:empty { display: none; }
+
+    .perf__table-wrap summary { cursor: pointer; font-size: 0.875rem; font-weight: 600; color: var(--accent); }
+    .perf__table-scroll { margin-top: 8px; overflow-x: auto; }
+    .perf__table { width: 100%; border-collapse: collapse; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+    .perf__table th,
+    .perf__table td { padding: 6px 8px; text-align: right; white-space: nowrap; border-top: 1px solid var(--border); }
+    .perf__table th:first-child,
+    .perf__table td:first-child { text-align: left; }
+    .perf__table th { font-size: 0.75rem; font-weight: 600; color: var(--muted); }
+
+    @media (max-width: 480px) {
+      .page { padding-top: 24px; }
+      .block { padding: 18px; }
+    }
+
+    /* =========================================================
+       11. BUDŻET (zakładka „Budżet”)
+       ========================================================= */
+    .budget { display: grid; gap: 20px; }
+    .budget .block__title { margin: 0; }
+    .budget .sdca__stats { grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); }
+    .budget__header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+
+    .budget__goal {
+      display: grid;
+      grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
+      align-items: center;
+      gap: 4px 20px;
+      padding: 14px;
+      background: var(--surface-inner);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+    }
+
+    .budget__goal .compact-input { min-height: 44px; }
+    .budget__progress { display: grid; gap: 6px; min-width: 0; }
+    .budget__bar { height: 10px; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; }
+    .budget__bar[hidden] { display: none; }
+    .budget__bar-fill { width: 0; height: 100%; background: var(--accent); border-radius: inherit; transition: width 0.2s; }
+    .budget__bar.is-complete .budget__bar-fill { background: var(--positive); }
+    .budget__goal-note { margin: 0; font-size: 0.875rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .budget__goal-note.is-complete { color: var(--positive); font-weight: 600; }
+
+    .budget__section { display: grid; gap: 10px; padding-top: 16px; border-top: 1px solid var(--border); }
+    .budget__section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+    .budget__section-head .alloc__group-title { margin: 0; }
+    .budget__section-total { font-weight: 700; font-variant-numeric: tabular-nums; }
+    .budget__hint { margin: 0; font-size: 0.8125rem; color: var(--muted); }
+    .budget__form-title { margin: 0 0 4px; font-size: 0.875rem; font-weight: 650; }
+
+    .budget__form-fields {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
+      align-items: start;
+      gap: 0 12px;
+    }
+
+    .budget__form-fields--recurring { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1.1fr); }
+    select.compact-input__field { padding: 10px 0; cursor: pointer; }
+    select.compact-input__field option { color: var(--text); background: var(--surface); }
+
+    .budget__list { display: grid; }
+
+    .budget__row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      align-items: center;
+      gap: 12px;
+      padding: 10px;
+      border-top: 1px solid var(--border);
+    }
+
+    .budget__row:first-child { border-top-color: transparent; }
+    .budget__row.is-editing { background: var(--accent-soft); border-radius: 8px; }
+    .budget__row.is-inactive .task__title,
+    .budget__row.is-inactive .budget__amount { color: var(--muted); }
+    .budget__amount { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+    @media (max-width: 640px) {
+      .budget__goal,
+      .budget__form-fields,
+      .budget__form-fields--recurring { grid-template-columns: minmax(0, 1fr); }
+      .budget__row { grid-template-columns: minmax(0, 1fr) auto; }
+      .budget__row .sdca__actions { grid-column: 1 / -1; justify-content: flex-start; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="page__header">
+      <h1 class="page__title">Centrum zarządzania</h1>
+      <p class="page__subtitle">Zadania i portfolio inwestycyjne – wszystko zapisuje się automatycznie.</p>
+      <div class="page__meta">
+        <p id="sync-status" class="sync-status" role="status">Zapis tylko na tym urządzeniu</p>
+        <div class="page__actions">
+          <a id="open-new-tab" class="button button--small button--ghost" target="_blank" rel="noopener">Otwórz w nowej karcie ↗</a>
+          <button id="toggle-fullscreen" class="button button--small button--ghost" type="button" hidden>Pełny ekran</button>
+        </div>
+      </div>
+    </header>
+
+    <nav id="app-nav" class="app-nav" aria-label="Nawigacja"></nav>
+
+    <div id="notice"></div>
+    <main id="app" class="app-views"></main>
+
+    <footer id="storage-info" class="page__footer">
+      Dane są przechowywane wyłącznie w tej przeglądarce na tym urządzeniu.
+    </footer>
+  </div>
+
+  <script src="rsps-calc.js"></script> <!-- obliczenia rozdysponowania RSPS -->
+  <script src="sdca-calc.js"></script> <!-- obliczenia alokacji SDCA -->
+  <script src="performance-calc.js"></script> <!-- historia i wykres wyników portfela -->
+  <script src="live-calc.js"></script> <!-- wartość live z cen CoinGecko -->
+  <script src="tasks-calc.js"></script> <!-- lista zadań z terminami -->
+  <script src="budget-calc.js"></script> <!-- budżet: dochody, wydatki, oszczędności, rozliczenia cykliczne -->
+  <script src="app.js"></script> <!-- logika strony: widoki, zapis danych, synchronizacja -->
+</body>
+</html>

@@ -1,0 +1,1102 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Testy obliczeń RSPS</title>
+  <style>
+    :root { --bg: #f3f5f9; --text: #0f172a; --muted: #64748b; --ok: #15803d; --fail: #dc2626; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #0b1120; --text: #e5ebf5; --muted: #93a1b8; --ok: #4ade80; --fail: #f87171; color-scheme: dark; }
+    }
+    body { margin: 0; padding: 32px 16px; background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; line-height: 1.5; }
+    main { max-width: 760px; margin: 0 auto; }
+    h1 { margin: 0 0 8px; font-size: 1.5rem; }
+    #summary { font-weight: 700; }
+    #summary.is-ok { color: var(--ok); }
+    #summary.is-fail { color: var(--fail); }
+    ul { padding: 0; list-style: none; }
+    li { padding: 6px 0; border-bottom: 1px solid rgba(127, 127, 127, 0.2); }
+    .ok::before { content: "✓ "; color: var(--ok); font-weight: 700; }
+    .fail { color: var(--fail); }
+    .fail::before { content: "✗ "; font-weight: 700; }
+    .error { display: block; color: var(--muted); font-size: 0.875rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Testy obliczeń centrum zarządzania</h1>
+    <p>Otwórz ten plik w przeglądarce, aby sprawdzić obliczenia z pliku <code>rsps-calc.js</code>.</p>
+    <p id="summary"></p>
+    <ul id="results"></ul>
+  </main>
+
+  <script src="rsps-calc.js"></script>
+  <script src="sdca-calc.js"></script>
+  <script src="performance-calc.js"></script>
+  <script src="live-calc.js"></script>
+  <script src="tasks-calc.js"></script>
+  <script src="budget-calc.js"></script>
+  <script>
+    'use strict';
+
+    /* ---------- Minimalne narzędzia testowe ---------- */
+    const results = [];
+
+    function test(name, fn) {
+      try {
+        fn();
+        results.push({ name, ok: true });
+      } catch (err) {
+        results.push({ name, ok: false, error: err.message });
+      }
+    }
+
+    function assertEqual(actual, expected, message) {
+      const a = JSON.stringify(actual);
+      const e = JSON.stringify(expected);
+      if (a !== e) throw new Error(`${message ? message + ': ' : ''}oczekiwano ${e}, otrzymano ${a}`);
+    }
+
+    function assertTrue(condition, message) {
+      if (!condition) throw new Error(message || 'warunek nie jest spełniony');
+    }
+
+    const C = window.RspsCalc;
+
+    /* ---------- parsePercent: wpisywanie procentu ---------- */
+    test('parsePercent: puste pole to brak wartości', () => {
+      assertEqual(C.parsePercent(''), { ok: true, value: null });
+      assertEqual(C.parsePercent('   '), { ok: true, value: null });
+    });
+
+    test('parsePercent: liczby całkowite, z przecinkiem, kropką i znakiem %', () => {
+      assertEqual(C.parsePercent('25').value, 25);
+      assertEqual(C.parsePercent('12,5').value, 12.5);
+      assertEqual(C.parsePercent('12.5').value, 12.5);
+      assertEqual(C.parsePercent('12,5%').value, 12.5);
+    });
+
+    test('parsePercent: granice 0 i 100 są dozwolone', () => {
+      assertEqual(C.parsePercent('0'), { ok: true, value: 0 });
+      assertEqual(C.parsePercent('100'), { ok: true, value: 100 });
+    });
+
+    test('parsePercent: odrzuca wartości spoza zakresu 0–100', () => {
+      assertEqual(C.parsePercent('100,01').ok, false);
+      assertEqual(C.parsePercent('150').ok, false);
+      assertEqual(C.parsePercent('-1').ok, false);
+    });
+
+    test('parsePercent: odrzuca tekst', () => {
+      assertEqual(C.parsePercent('abc').ok, false);
+      assertEqual(C.parsePercent('1e2').ok, false);
+      assertEqual(C.parsePercent('12,5,1').ok, false);
+    });
+
+    /* ---------- roundMoney: zaokrąglanie kwot ---------- */
+    test('roundMoney: zaokrągla do centów, połówki od zera', () => {
+      assertEqual(C.roundMoney(1.005), 1.01);
+      assertEqual(C.roundMoney(2.675), 2.68);
+      assertEqual(C.roundMoney(-1.005), -1.01);
+      assertEqual(C.roundMoney(1.004), 1);
+    });
+
+    test('roundMoney: usuwa błędy liczb zmiennoprzecinkowych i ujemne zero', () => {
+      assertEqual(C.roundMoney(0.1 + 0.2), 0.3);
+      assertTrue(Object.is(C.roundMoney(-0.001), 0), 'oczekiwano 0, a nie -0');
+    });
+
+    /* ---------- targetAmount: kwota docelowa z procentu ---------- */
+    test('targetAmount: procent od wartości RSPS', () => {
+      assertEqual(C.targetAmount(60000, 25), 15000);
+      assertEqual(C.targetAmount(60000, 0), 0);
+      assertEqual(C.targetAmount(60000, 100), 60000);
+    });
+
+    test('targetAmount: wynik zaokrąglony do centów', () => {
+      assertEqual(C.targetAmount(1000, 33.333), 333.33);
+      assertEqual(C.targetAmount(100, 12.345), 12.35);
+    });
+
+    test('targetAmount: wartość RSPS równa 0 daje 0', () => {
+      assertEqual(C.targetAmount(0, 50), 0);
+    });
+
+    test('targetAmount: brak lub niepoprawne dane dają null', () => {
+      assertEqual(C.targetAmount(60000, null), null);
+      assertEqual(C.targetAmount(null, 50), null);
+      assertEqual(C.targetAmount(60000, 150), null);
+      assertEqual(C.targetAmount(60000, -5), null);
+      assertEqual(C.targetAmount(-100, 50), null);
+    });
+
+    /* ---------- rotation: ile kupić / sprzedać ---------- */
+    test('rotation: docelowo więcej niż obecnie = kup', () => {
+      assertEqual(C.rotation(15000, 10000), { action: 'buy', amount: 5000, diff: 5000 });
+    });
+
+    test('rotation: docelowo mniej niż obecnie = sprzedaj', () => {
+      assertEqual(C.rotation(15000, 20000), { action: 'sell', amount: 5000, diff: -5000 });
+    });
+
+    test('rotation: równe wartości = bez zmian', () => {
+      assertEqual(C.rotation(15000, 15000), { action: 'hold', amount: 0, diff: 0 });
+      assertEqual(C.rotation(0.3, 0.1 + 0.2).action, 'hold');
+    });
+
+    test('rotation: puste pole obecnej wartości traktowane jako 0', () => {
+      assertEqual(C.rotation(15000, null), { action: 'buy', amount: 15000, diff: 15000 });
+    });
+
+    test('rotation: bez kwoty docelowej nie ma rotacji', () => {
+      assertEqual(C.rotation(null, 1000), null);
+    });
+
+    test('rotation: zaokrągla różnicę do centów', () => {
+      assertEqual(C.rotation(100.1, 50.004), { action: 'buy', amount: 50.1, diff: 50.1 });
+    });
+
+    /* ---------- summarizePercents: suma procentów ---------- */
+    test('summarizePercents: nic nie wpisano', () => {
+      assertEqual(C.summarizePercents([]).status, 'empty');
+      assertEqual(C.summarizePercents([null, null]).status, 'empty');
+    });
+
+    test('summarizePercents: suma 100% jest kompletna (także z ułamkami)', () => {
+      assertEqual(C.summarizePercents([50, 30, 20]).status, 'complete');
+      assertEqual(C.summarizePercents([33.33, 33.33, 33.34]).status, 'complete');
+      assertEqual(C.summarizePercents([0.1, 0.2, 99.7]).status, 'complete');
+    });
+
+    test('summarizePercents: poniżej 100% pokazuje brakującą część', () => {
+      const s = C.summarizePercents([40, 30]);
+      assertEqual([s.status, s.total, s.missing, s.excess], ['under', 70, 30, 0]);
+    });
+
+    test('summarizePercents: powyżej 100% pokazuje nadwyżkę', () => {
+      const s = C.summarizePercents([60, 50]);
+      assertEqual([s.status, s.total, s.missing, s.excess], ['over', 110, 0, 10]);
+    });
+
+    test('summarizePercents: pomija puste i niepoprawne wartości', () => {
+      const s = C.summarizePercents([50, null, 50, 150, -5]);
+      assertEqual([s.status, s.total, s.entered], ['complete', 100, 2]);
+    });
+
+    /* ---------- computeAllocation: całość ---------- */
+    test('computeAllocation: kwoty, rotacja i suma dla kilku pozycji', () => {
+      const result = C.computeAllocation({
+        base: 10000,
+        items: [
+          { id: 'CASH', percent: 10, current: 500 },
+          { id: 'BTC', percent: 60, current: 7000 },
+          { id: 'ETH', percent: null, current: 2000 },
+        ],
+      });
+      assertEqual(result.rows[0].target, 1000);
+      assertEqual(result.rows[0].rotation, { action: 'buy', amount: 500, diff: 500 });
+      assertEqual(result.rows[1].rotation, { action: 'sell', amount: 1000, diff: -1000 });
+      assertEqual(result.rows[2].target, null, 'pusty procent');
+      assertEqual(result.rows[2].rotation, null, 'pusty procent');
+      assertEqual([result.summary.status, result.summary.missing], ['under', 30]);
+    });
+
+    test('computeAllocation: brak wartości RSPS = brak kwot', () => {
+      const result = C.computeAllocation({ base: null, items: [{ id: 'BTC', percent: 50, current: 100 }] });
+      assertEqual(result.rows[0].target, null);
+      assertEqual(result.rows[0].rotation, null);
+    });
+
+    test('computeAllocation: wartość RSPS równa 0 = sprzedaj obecne pozycje', () => {
+      const result = C.computeAllocation({ base: 0, items: [{ id: 'BTC', percent: 50, current: 2500 }] });
+      assertEqual(result.rows[0].target, 0);
+      assertEqual(result.rows[0].rotation, { action: 'sell', amount: 2500, diff: -2500 });
+    });
+
+    /* ---------- normalizeSignal: sygnał LONG / SHORT ---------- */
+    test('normalizeSignal: przyjmuje tylko long i short', () => {
+      assertEqual(C.normalizeSignal('long'), 'long');
+      assertEqual(C.normalizeSignal('short'), 'short');
+    });
+
+    test('normalizeSignal: brak lub nieznana wartość = brak sygnału', () => {
+      assertEqual(C.normalizeSignal(null), null);
+      assertEqual(C.normalizeSignal(''), null);
+      assertEqual(C.normalizeSignal('LONG'), null);
+      assertEqual(C.normalizeSignal('buy'), null);
+    });
+
+    /* ---------- parseSignalText: wklejanie sygnałów ---------- */
+    const SIGNAL_OPTS = {
+      names: ['CASH', 'BTC', 'ETH', 'SOL', 'LINK', 'OP', 'PEPE'],
+      withoutSignal: ['CASH'],
+    };
+    const signalsOf = (text) => C.parseSignalText(text, SIGNAL_OPTS).signals
+      .map((s) => `${s.name}=${s.signal}`).join(' ');
+
+    test('parseSignalText: nazwa i sygnał w linii, dowolna wielkość liter i separatory', () => {
+      assertEqual(signalsOf('BTC LONG\neth: short\nSol - Long\nLINK\tSHORT'),
+        'BTC=long ETH=short SOL=long LINK=short');
+    });
+
+    test('parseSignalText: wynik w kolejności z listy pozycji', () => {
+      assertEqual(signalsOf('SOL LONG\nBTC SHORT'), 'BTC=short SOL=long');
+    });
+
+    test('parseSignalText: sygnał przed nazwami i kilka nazw w linii', () => {
+      assertEqual(signalsOf('LONG: BTC, ETH SHORT: SOL'), 'BTC=long ETH=long SOL=short');
+      assertEqual(signalsOf('BTC ETH LONG SOL SHORT'), 'BTC=long ETH=long SOL=short');
+    });
+
+    test('parseSignalText: nagłówek LONG / SHORT w osobnej linii', () => {
+      assertEqual(signalsOf('LONG\nBTC\nETH\n\nSHORT\nOP'), 'BTC=long ETH=long OP=short');
+    });
+
+    test('parseSignalText: nazwy z giełdy (BTCUSDT, BTC/USDT, PERP)', () => {
+      assertEqual(signalsOf('BTCUSDT LONG\nETH/USDT SHORT\nSOLUSDTPERP LONG'), 'BTC=long ETH=short SOL=long');
+    });
+
+    test('parseSignalText: liczby w linii (np. cena) są pomijane', () => {
+      assertEqual(signalsOf('BTC 95000 LONG\nPEPE 0,00001 SHORT'), 'BTC=long PEPE=short');
+    });
+
+    test('parseSignalText: nie myli nazw z częścią słowa (OP vs OPEN)', () => {
+      const r = C.parseSignalText('OPEN LONG', SIGNAL_OPTS);
+      assertEqual([r.signals.length, r.unmatched], [0, ['OPEN LONG']]);
+    });
+
+    test('parseSignalText: linia z nieznaną nazwą nie jest nagłówkiem', () => {
+      const r = C.parseSignalText('XYZ LONG\nBTC', SIGNAL_OPTS);
+      assertEqual([r.signals, r.unmatched], [[], ['XYZ LONG', 'BTC']]);
+    });
+
+    test('parseSignalText: CASH jest pomijany', () => {
+      const r = C.parseSignalText('CASH LONG\nBTC LONG', SIGNAL_OPTS);
+      assertEqual([r.signals.length, r.skipped], [1, ['CASH']]);
+    });
+
+    test('parseSignalText: sprzeczne sygnały – wygrywa ostatni', () => {
+      const r = C.parseSignalText('BTC LONG\nBTC SHORT', SIGNAL_OPTS);
+      assertEqual([r.signals, r.conflicts], [[{ name: 'BTC', signal: 'short' }], ['BTC']]);
+    });
+
+    test('parseSignalText: zgłasza nierozpoznane linie', () => {
+      const r = C.parseSignalText('Sygnały na dziś\nXYZ LONG\nBTC\nETH LONG SOL', SIGNAL_OPTS);
+      assertEqual(r.unmatched, ['Sygnały na dziś', 'XYZ LONG', 'BTC', 'ETH LONG SOL']);
+      assertEqual(r.signals, [{ name: 'ETH', signal: 'long' }]);
+    });
+
+    test('parseSignalText: pusty tekst', () => {
+      assertEqual(C.parseSignalText('', SIGNAL_OPTS),
+        { signals: [], percents: [], skipped: [], conflicts: [], unmatched: [], invalidPercents: [], mentioned: [] });
+      assertEqual(C.parseSignalText(null, SIGNAL_OPTS).signals, []);
+    });
+
+    /* ---------- parseSignalText: wklejanie procentów ---------- */
+    const percentsOf = (text) => C.parseSignalText(text, SIGNAL_OPTS).percents
+      .map((p) => `${p.name}=${p.percent}`).join(' ');
+
+    test('procenty: sygnał i procent w jednej linii, także CASH bez sygnału', () => {
+      const text = 'BTC LONG 25%\nETH: short 10,5%\nCASH 15%';
+      assertEqual(signalsOf(text), 'BTC=long ETH=short');
+      assertEqual(percentsOf(text), 'CASH=15 BTC=25 ETH=10.5');
+      const r = C.parseSignalText(text, SIGNAL_OPTS);
+      assertEqual([r.unmatched, r.skipped], [[], []]);
+    });
+
+    test('procenty: znak % ze spacją i procent przed nazwą', () => {
+      assertEqual(percentsOf('BTC LONG 50 %\n20% ETH SHORT'), 'BTC=50 ETH=20');
+    });
+
+    test('procenty: sam procent bez sygnału też jest wpisywany', () => {
+      const r = C.parseSignalText('SOL 12,5%', SIGNAL_OPTS);
+      assertEqual([r.percents, r.signals, r.unmatched], [[{ name: 'SOL', percent: 12.5 }], [], []]);
+    });
+
+    test('procenty: liczba bez znaku % nie jest procentem', () => {
+      const r = C.parseSignalText('BTC LONG 25', SIGNAL_OPTS);
+      assertEqual([r.percents, r.signals.length], [[], 1]);
+    });
+
+    test('procenty: kilka pozycji z procentami w jednej linii', () => {
+      assertEqual(percentsOf('BTC 25% ETH 30% LONG'), 'BTC=25 ETH=30');
+      assertEqual(signalsOf('BTC 25% ETH 30% LONG'), 'BTC=long ETH=long');
+    });
+
+    test('procenty: nagłówek LONG i linie z procentami', () => {
+      const text = 'LONG\nBTC 20%\nETH 30%';
+      assertEqual([signalsOf(text), percentsOf(text)], ['BTC=long ETH=long', 'BTC=20 ETH=30']);
+    });
+
+    test('procenty: wartości spoza 0–100 są odrzucane i zgłaszane', () => {
+      const r = C.parseSignalText('BTC LONG 150%\nETH -5% SHORT', SIGNAL_OPTS);
+      assertEqual(r.percents, []);
+      assertEqual(r.invalidPercents, ['BTC 150%', 'ETH -5%']);
+      assertEqual(r.signals.length, 2, 'sygnały nadal są wpisywane');
+    });
+
+    test('procenty: sprzeczne wartości – wygrywa ostatnia', () => {
+      const r = C.parseSignalText('BTC 20%\nBTC 30%', SIGNAL_OPTS);
+      assertEqual([r.percents, r.conflicts], [[{ name: 'BTC', percent: 30 }], ['BTC']]);
+    });
+
+    test('procenty: sam procent bez nazwy to linia nierozpoznana', () => {
+      assertEqual(C.parseSignalText('30%', SIGNAL_OPTS).unmatched, ['30%']);
+    });
+
+    /* ---------- findClosedPositions: zamykanie pozycji spoza wklejonej listy ---------- */
+    const PREVIOUS = [
+      { name: 'BTC', signal: 'long' },
+      { name: 'ETH', signal: 'short' },
+      { name: 'SOL', signal: null },
+      { name: 'LINK', signal: 'long' },
+    ];
+    const closedAfter = (text) => C.findClosedPositions(PREVIOUS, C.parseSignalText(text, SIGNAL_OPTS));
+
+    test('zamykanie: pozycja z sygnałem, której nie wklejono, jest zamykana', () => {
+      assertEqual(closedAfter('BTC LONG 20%'), ['ETH', 'LINK']);
+    });
+
+    test('zamykanie: pozycje bez wcześniejszego sygnału nie są ruszane', () => {
+      assertEqual(closedAfter('BTC LONG\nETH SHORT\nLINK LONG'), []);
+    });
+
+    test('zamykanie: nazwa w linii z błędem nie zamyka pozycji', () => {
+      assertEqual(closedAfter('BTC LONG\nETH 150%\nLINK'), []);
+    });
+
+    test('zamykanie: wklejona pozycja bez sygnału (sam procent) nie jest zamykana', () => {
+      assertEqual(closedAfter('BTC 20%\nETH 10%\nLINK 5%'), []);
+    });
+
+    test('zamykanie: brak wcześniejszych sygnałów = nic do zamknięcia', () => {
+      assertEqual(C.findClosedPositions([], C.parseSignalText('BTC LONG', SIGNAL_OPTS)), []);
+    });
+
+    /* ---------- splitPortfolio: podział łącznej wartości na RSPS i SDCA ---------- */
+    const split = (total) => C.splitPortfolio(total, 70, 30);
+    const cents = (value) => Math.round(value * 100);
+
+    test('splitPortfolio: 10 000 -> RSPS 7 000, SDCA 3 000', () => {
+      assertEqual(split(10000), { rsps: 7000, sdca: 3000 });
+    });
+
+    test('splitPortfolio: zaokrąglenie do groszy, suma równa łącznej', () => {
+      assertEqual(split(1000.01), { rsps: 700.01, sdca: 300 });   // 700,007 -> 700,01
+      assertEqual(split(333.33), { rsps: 233.33, sdca: 100 });    // 233,331 -> 233,33
+      assertEqual(split(0.05), { rsps: 0.04, sdca: 0.01 });       // 0,035 -> 0,04
+      assertEqual(split(0.01), { rsps: 0.01, sdca: 0 });          // 0,007 -> 0,01
+    });
+
+    test('splitPortfolio: kwota z więcej niż 2 miejscami po przecinku jest najpierw zaokrąglana', () => {
+      assertEqual(split(125000.555), { rsps: 87500.39, sdca: 37500.17 }); // łączna = 125 000,56
+    });
+
+    test('splitPortfolio: RSPS + SDCA zawsze równa się łącznej co do grosza', () => {
+      for (let totalCents = 0; totalCents <= 20000; totalCents += 1) {
+        const total = totalCents / 100;
+        const r = split(total);
+        if (cents(r.rsps) + cents(r.sdca) !== totalCents) throw new Error(`zła suma dla ${total}`);
+        if (String(r.sdca).split('.')[1]?.length > 2) throw new Error(`SDCA ma więcej niż 2 miejsca: ${r.sdca}`);
+      }
+    });
+
+    test('splitPortfolio: zero i puste pole', () => {
+      assertEqual(split(0), { rsps: 0, sdca: 0 });
+      assertEqual(split(null), { rsps: null, sdca: null });
+      assertEqual(split(undefined), { rsps: null, sdca: null });
+    });
+
+    test('splitPortfolio: niepoprawne dane zwracają null (bez NaN)', () => {
+      assertEqual(split(NaN), null);
+      assertEqual(split(-100), null);
+      assertEqual(split('10000'), null);
+      assertEqual(split(Infinity), null);
+    });
+
+    test('Podział portfela: dopełnienie do 100% (RSPS ↔ SDCA)', () => {
+      assertEqual([C.complementPercent(70), C.complementPercent(30), C.complementPercent(66.67), C.complementPercent(0), C.complementPercent(100)], [30, 70, 33.33, 100, 0]);
+      assertEqual([C.complementPercent(101), C.complementPercent(-1), C.complementPercent(null), C.complementPercent(NaN)], [null, null, null, null]);
+    });
+
+    test('Podział portfela: zmieniony podział sumuje się dokładnie do łącznej wartości', () => {
+      assertEqual(C.splitPortfolio(10000, 60, C.complementPercent(60)), { rsps: 6000, sdca: 4000 });
+      assertEqual(C.splitPortfolio(1000, 66.67, C.complementPercent(66.67)), { rsps: 666.7, sdca: 333.3 });
+      assertEqual(C.splitPortfolio(1111, 100, C.complementPercent(100)), { rsps: 1111, sdca: 0 });
+    });
+
+    test('splitPortfolio: procenty muszą sumować się do 100', () => {
+      assertEqual(C.splitPortfolio(10000, 70, 20), null);
+      assertEqual(C.splitPortfolio(10000, 120, -20), null);
+      assertEqual(C.splitPortfolio(10000, 60, 40), { rsps: 6000, sdca: 4000 });
+    });
+
+    /* ---------- SDCA: alokacje ---------- */
+    const S = window.SdcaCalc;
+    const entry = (id, date, amount, place = 'Binance') => ({ id, place, date, amount, createdAt: `${date}T00:00:0${id.length}Z` });
+
+    test('SDCA parseAllocationPercent: przecinek, kropka, zakres 0–100', () => {
+      assertEqual(S.parseAllocationPercent('50'), { ok: true, value: 50 });
+      assertEqual(S.parseAllocationPercent('12,5'), { ok: true, value: 12.5 });
+      assertEqual(S.parseAllocationPercent('12.5%'), { ok: true, value: 12.5 });
+      assertEqual(S.parseAllocationPercent('100').value, 100);
+    });
+
+    test('SDCA parseAllocationPercent: puste, zero, ujemne, ponad 100 i tekst', () => {
+      assertEqual(S.parseAllocationPercent('').error, 'Wpisz procent alokacji.');
+      assertEqual(S.parseAllocationPercent('0').error, 'Procent musi być większy od zera.');
+      assertEqual(S.parseAllocationPercent('-5').ok, false);
+      assertEqual(S.parseAllocationPercent('150').ok, false);
+      assertEqual(S.parseAllocationPercent('abc').ok, false);
+    });
+
+    test('SDCA amountFromRemaining: kwota do kupienia z pozostałego budżetu', () => {
+      assertEqual(S.amountFromRemaining(8100, 50), 4050);
+      assertEqual(S.amountFromRemaining(10000, 12.5), 1250);
+      assertEqual(S.amountFromRemaining(7000, 100), 7000);
+      assertEqual(S.amountFromRemaining(3333.33, 33.33), 1111);     // 1110,998… -> 1111,00
+      assertEqual(S.amountFromRemaining(0.07, 50), 0.04);           // 0,035 -> 0,04 (połówka w górę)
+    });
+
+    test('SDCA amountFromRemaining: brak budżetu, budżet wyczerpany, zły procent – null', () => {
+      assertEqual(S.amountFromRemaining(null, 10), null);
+      assertEqual(S.amountFromRemaining(0, 10), null);
+      assertEqual(S.amountFromRemaining(-500, 10), null);
+      assertEqual(S.amountFromRemaining(1000, 0), null);
+      assertEqual(S.amountFromRemaining(1000, 150), null);
+      assertEqual(S.amountFromRemaining(1000, null), null);
+      assertEqual(S.amountFromRemaining(0.01, 10), null);            // wychodzi 0,00 $ – nie ma czego kupić
+    });
+
+    test('SDCA percentFromAmount: alokacja podana kwotą – procent pozostałego budżetu', () => {
+      assertEqual(S.percentFromAmount(1250, 10000), 12.5);
+      assertEqual(S.percentFromAmount(4050, 8100), 50);
+      assertEqual(S.percentFromAmount(1000, 3000), 33.33);
+      assertEqual(S.percentFromAmount(15000, 10000), 150, 'więcej niż zostało – ponad 100%');
+      assertEqual(S.percentFromAmount(S.amountFromRemaining(9000, 10), 9000), 10, 'zgodne z liczeniem z procentu');
+    });
+
+    test('SDCA percentFromAmount: brak budżetu, budżet wyczerpany, zła kwota – null', () => {
+      assertEqual([S.percentFromAmount(100, 0), S.percentFromAmount(100, -50), S.percentFromAmount(100, null)], [null, null, null]);
+      assertEqual([S.percentFromAmount(0, 1000), S.percentFromAmount(-5, 1000), S.percentFromAmount(NaN, 1000), S.percentFromAmount(null, 1000)], [null, null, null, null]);
+    });
+
+    test('SDCA remainingBefore: budżet pozostały przed alokacją z daną datą', () => {
+      const list = [entry('a', '2026-01-05', 1000), entry('b', '2026-02-05', 900)];
+      assertEqual(S.remainingBefore(list, 10000, { date: '2026-03-01' }), 8100);       // nowa, najpóźniejsza
+      assertEqual(S.remainingBefore(list, 10000, { date: '2026-01-20' }), 9000);       // wstawiona pomiędzy
+      assertEqual(S.remainingBefore(list, 10000, { date: '2025-12-01' }), 10000);      // najwcześniejsza
+      assertEqual(S.remainingBefore(list, 10000, { date: '2026-02-05', excludeId: 'b' }), 9000); // edycja b
+      assertEqual(S.remainingBefore(list, null, { date: '2026-03-01' }), null);
+      assertEqual(S.remainingBefore([entry('a', '2026-01-05', 12000)], 10000, { date: '2026-03-01' }), -2000);
+    });
+
+    test('SDCA validateAllocation: poprawne dane i błędy (data, kwota)', () => {
+      assertEqual(S.validateAllocation({ date: '2026-11-17', amount: 1250.505 }),
+        { ok: true, value: { date: '2026-11-17', amount: 1250.51 } });
+      assertEqual(S.validateAllocation({ date: '2026-02-30', amount: null }).errors,
+        { date: 'Wybierz poprawną datę.', amount: 'Brak kwoty alokacji.' });
+      assertEqual(S.validateAllocation({ date: '2026-01-05', amount: 0 }).errors.amount, 'Kwota musi być większa od zera.');
+      assertEqual(S.validateAllocation({ date: '2026-01-05', amount: NaN }).ok, false);
+    });
+
+    test('SDCA allocationPercent: procent względem podstawy, bez dzielenia przez zero', () => {
+      assertEqual(S.allocationPercent(3000, 30000), 10);
+      assertEqual(S.allocationPercent(1000, 30000), 3.33);
+      assertEqual(S.allocationPercent(1000, 0), null);
+      assertEqual(S.allocationPercent(1000, null), null);
+      assertEqual(S.allocationPercent(45000, 30000), 150);
+    });
+
+    test('SDCA summarizeAllocations: suma, pozostało i procent budżetu', () => {
+      const list = [entry('a', '2026-01-05', 1000.1), entry('b', '2026-02-05', 2000.2)];
+      assertEqual(S.summarizeAllocations(list, 10000),
+        { count: 2, invested: 3000.3, budget: 10000, remaining: 6999.7, overBudget: false, usedPercent: 30 });
+    });
+
+    test('SDCA summarizeAllocations: przekroczony budżet daje ujemną pozostałą kwotę', () => {
+      const s = S.summarizeAllocations([entry('a', '2026-01-05', 7000), entry('b', '2026-02-05', 4500.5)], 10000);
+      assertEqual([s.remaining, s.overBudget, s.usedPercent], [-1500.5, true, 115.01]);
+    });
+
+    test('SDCA summarizeAllocations: pusty budżet i budżet 0', () => {
+      const list = [entry('a', '2026-01-05', 500)];
+      const none = S.summarizeAllocations(list, null);
+      assertEqual([none.invested, none.remaining, none.overBudget, none.usedPercent], [500, null, false, null]);
+      const zero = S.summarizeAllocations(list, 0);
+      assertEqual([zero.remaining, zero.overBudget, zero.usedPercent], [-500, true, null]);
+      assertEqual(S.summarizeAllocations([], 1000).remaining, 1000);
+    });
+
+    test('SDCA: suma w groszach bez błędów ułamków (0,1 + 0,2)', () => {
+      assertEqual(S.summarizeAllocations([entry('a', '2026-01-05', 0.1), entry('b', '2026-01-06', 0.2)], 1).remaining, 0.7);
+    });
+
+    test('SDCA normalizeAllocations: pomija uszkodzone dane', () => {
+      const good = entry('a', '2026-01-05', 100);
+      const noPlace = { id: 'e', date: '2026-01-06', amount: 50 };
+      assertEqual(S.normalizeAllocations([good, null, { id: 'b' }, entry('c', 'zła', 5), entry('d', '2026-01-05', -5), noPlace]), [good, noPlace]);
+      assertEqual(S.normalizeAllocations('tekst'), []);
+      assertEqual(S.normalizeAllocations(undefined), []);
+    });
+
+    test('SDCA sortAllocations: najnowsze na górze', () => {
+      const list = [entry('a', '2026-01-05', 1), entry('b', '2026-03-01', 1), entry('c', '2026-02-10', 1)];
+      assertEqual(S.sortAllocations(list).map((e) => e.id), ['b', 'c', 'a']);
+    });
+
+    const shareOf = (list, budget) => {
+      const shares = S.computeRemainingShares(list, budget);
+      return list.map((e) => `${e.id}=${shares[e.id].percent}%/${shares[e.id].remainingBefore}`).join(' ');
+    };
+
+    test('SDCA % od pozostałości: każda kolejna alokacja liczona od tego, co zostało', () => {
+      const list = [entry('a', '2026-01-05', 1000), entry('b', '2026-02-05', 900), entry('c', '2026-03-05', 4050)];
+      assertEqual(shareOf(list, 10000), 'a=10%/10000 b=10%/9000 c=50%/8100');
+    });
+
+    test('SDCA % od pozostałości: kolejność według daty, nie według listy', () => {
+      const list = [entry('c', '2026-03-05', 4050), entry('a', '2026-01-05', 1000), entry('b', '2026-02-05', 900)];
+      assertEqual(shareOf(list, 10000), 'c=50%/8100 a=10%/10000 b=10%/9000');
+    });
+
+    test('SDCA % od pozostałości: ta sama data – według czasu dodania', () => {
+      const first = { id: 'x', place: 'A', date: '2026-01-05', amount: 5000, createdAt: '2026-01-05T08:00:00Z' };
+      const second = { id: 'y', place: 'B', date: '2026-01-05', amount: 2500, createdAt: '2026-01-05T09:00:00Z' };
+      assertEqual(shareOf([second, first], 10000), 'y=50%/5000 x=50%/10000');
+    });
+
+    test('SDCA % od pozostałości: zaokrąglenie do 0,01', () => {
+      assertEqual(shareOf([entry('a', '2026-01-05', 1000), entry('b', '2026-02-05', 1000)], 4000), 'a=25%/4000 b=33.33%/3000');
+    });
+
+    test('SDCA % od pozostałości: alokacja większa niż pozostałość daje ponad 100%', () => {
+      assertEqual(shareOf([entry('a', '2026-01-05', 9000), entry('b', '2026-02-05', 2000)], 10000), 'a=90%/10000 b=200%/1000');
+    });
+
+    test('SDCA % od pozostałości: wyczerpany budżet, budżet 0 i brak budżetu – bez dzielenia przez zero', () => {
+      assertEqual(shareOf([entry('a', '2026-01-05', 10000), entry('b', '2026-02-05', 500), entry('c', '2026-03-05', 1)], 10000),
+        'a=100%/10000 b=null%/0 c=null%/-500');
+      assertEqual(shareOf([entry('a', '2026-01-05', 100)], 0), 'a=null%/0');
+      assertEqual(shareOf([entry('a', '2026-01-05', 100)], null), 'a=null%/null');
+      assertEqual(S.computeRemainingShares([], 1000), {});
+    });
+
+    test('SDCA zapamiętany %: nie zmienia się po zmianie budżetu', () => {
+      const list = [
+        { id: 'a', date: '2026-11-17', amount: 23.5, percent: 7.05, remainingBefore: 333.3, createdAt: '1' },
+        { id: 'b', date: '2026-11-18', amount: 10.72, percent: 3.46, remainingBefore: 309.8, createdAt: '2' },
+      ];
+      const before = S.resolveShares(list, 333.3);
+      const after = S.resolveShares(list, 9999);      // nowa łączna wartość portfela = nowy budżet
+      assertEqual(after, before);
+      assertEqual(after.b, { percent: 3.46, remainingBefore: 309.8 });
+    });
+
+    test('SDCA zapamiętany %: starszy wpis bez podstawy – podstawa z kwoty i procentu', () => {
+      assertEqual(S.allocationSnapshot({ id: 'a', date: '2026-11-17', amount: 23.5, percent: 7.05 }), { percent: 7.05, remainingBefore: 333.33 });
+      assertEqual(S.allocationSnapshot({ id: 'a', date: '2026-11-17', amount: 23.5 }), null);
+      assertEqual(S.allocationSnapshot({ id: 'a', date: '2026-11-17', amount: 23.5, percent: 0 }), null);
+    });
+
+    test('SDCA zapamiętany %: wpis bez procentu liczony jak dotąd od budżetu', () => {
+      const list = [{ id: 'x', date: '2026-01-05', amount: 1000, createdAt: '1' }, { id: 'y', date: '2026-02-05', amount: 900, percent: 10, remainingBefore: 9000, createdAt: '2' }];
+      assertEqual(S.resolveShares(list, 10000), { x: { remainingBefore: 10000, percent: 10 }, y: { percent: 10, remainingBefore: 9000 } });
+    });
+
+    test('SDCA upsert/remove: dodanie, edycja i usunięcie bez zmiany oryginału', () => {
+      const list = [entry('a', '2026-01-05', 100)];
+      const added = S.upsertAllocation(list, entry('b', '2026-01-06', 200));
+      const edited = S.upsertAllocation(added, { ...added[0], amount: 150 });
+      assertEqual(edited.map((e) => [e.id, e.amount]), [['a', 150], ['b', 200]]);
+      assertEqual(S.removeAllocation(edited, 'a').map((e) => e.id), ['b']);
+      assertEqual(list.length, 1, 'oryginalna lista bez zmian');
+    });
+
+    /* ---------- Wyniki portfela (historia i wykres) ---------- */
+    const P = window.PerformanceCalc;
+    const pt = (date, total, rsps = null, sdca = null) => ({ date, total, rsps, sdca });
+
+    test('Historia: pierwszy punkt i nadpisanie punktu z tego samego dnia', () => {
+      let r = P.recordSnapshot([], pt('2026-11-17', 10000, 7000, 3000));
+      assertEqual([r.changed, r.history], [true, [pt('2026-11-17', 10000, 7000, 3000)]]);
+      r = P.recordSnapshot(r.history, pt('2026-11-17', 12000, 8400, 3600));
+      assertEqual([r.changed, r.history.length, r.history[0].total], [true, 1, 12000]);
+    });
+
+    test('Historia: te same wartości tego dnia = brak zmiany (bez zbędnego zapisu)', () => {
+      const r = P.recordSnapshot([pt('2026-11-17', 10000, 7000, 3000)], pt('2026-11-17', 10000, 7000, 3000));
+      assertEqual(r.changed, false);
+    });
+
+    test('Historia: kolejne dni dopisują punkty w kolejności dat', () => {
+      let h = P.recordSnapshot([], pt('2026-11-17', 1)).history;
+      h = P.recordSnapshot(h, pt('2026-11-15', 2)).history;
+      h = P.recordSnapshot(h, pt('2026-11-16', 3)).history;
+      assertEqual(h.map((x) => x.date), ['2026-11-15', '2026-11-16', '2026-11-17']);
+    });
+
+    test('Historia: pusta łączna wartość, zła data lub kwota ujemna nie tworzą punktu', () => {
+      assertEqual(P.recordSnapshot([], pt('2026-11-17', null)).changed, false);
+      assertEqual(P.recordSnapshot([], pt('zła', 100)).changed, false);
+      assertEqual(P.recordSnapshot([], pt('2026-11-17', -5)).changed, false);
+      assertEqual(P.recordSnapshot([], pt('2026-11-17', NaN)).changed, false);
+    });
+
+    test('Historia: normalizacja pomija uszkodzone dane i duplikaty dnia', () => {
+      const h = P.normalizeHistory([pt('2026-11-02', 5), null, { date: '2026-11-01' }, pt('2026-11-01', 4), pt('2026-11-02', 6), 'x']);
+      assertEqual(h, [pt('2026-11-01', 4), pt('2026-11-02', 6)]);
+      assertEqual(P.normalizeHistory(undefined), []);
+    });
+
+    test('Zakres: ostatnie 7 dni / 30 dni / wszystko', () => {
+      const h = [pt('2026-01-01', 1), pt('2026-11-01', 2), pt('2026-11-12', 3), pt('2026-11-17', 4)];
+      assertEqual(P.filterByRange(h, '7d', '2026-11-17').map((x) => x.total), [3, 4]);
+      assertEqual(P.filterByRange(h, '1m', '2026-11-17').map((x) => x.total), [2, 3, 4]);
+      assertEqual(P.filterByRange(h, 'all', '2026-11-17').length, 4);
+    });
+
+    test('Seria: punkty jednej serii bez brakujących wartości', () => {
+      const h = [pt('2026-11-15', 100, null, null), pt('2026-11-16', 200, 140, 60)];
+      assertEqual(P.seriesPoints(h, 'total').map((x) => x.value), [100, 200]);
+      assertEqual(P.seriesPoints(h, 'rsps').map((x) => x.value), [140]);
+    });
+
+    test('Zmiana w okresie: kwota i procent, także spadek', () => {
+      const up = P.summarizeChange(P.seriesPoints([pt('2026-11-01', 10000), pt('2026-11-17', 12500)], 'total'));
+      assertEqual([up.change, up.changePercent], [2500, 25]);
+      const down = P.summarizeChange(P.seriesPoints([pt('2026-11-01', 1000.1), pt('2026-11-17', 900.05)], 'total'));
+      assertEqual([down.change, down.changePercent], [-100.05, -10]);
+    });
+
+    test('Zmiana w okresie: start od 0 (bez dzielenia przez zero) i brak danych', () => {
+      const fromZero = P.summarizeChange(P.seriesPoints([pt('2026-11-01', 0), pt('2026-11-17', 500)], 'total'));
+      assertEqual([fromZero.change, fromZero.changePercent], [500, null]);
+      assertEqual(P.summarizeChange([]), null);
+      const single = P.summarizeChange(P.seriesPoints([pt('2026-11-17', 500)], 'total'));
+      assertEqual([single.change, single.changePercent], [0, 0]);
+    });
+
+    test('Oś Y: ładne podziałki obejmujące dane', () => {
+      assertEqual(P.niceTicks(10200, 12800), [10000, 11000, 12000, 13000]);
+      assertEqual(P.niceTicks(0, 1000), [0, 250, 500, 750, 1000]);
+      const flat = P.niceTicks(5000, 5000);
+      assertTrue(flat[0] <= 5000 && flat[flat.length - 1] >= 5000 && flat.length >= 2, 'płaska seria');
+      assertEqual(P.niceTicks(0, 0)[0], 0);
+    });
+
+    /* ---------- Wartość live (ceny CoinGecko) ---------- */
+    const L = window.LiveCalc;
+
+    test('Live: id CoinGecko dla wszystkich coinów, CASH bez ceny', () => {
+      const tickers = ['BTC', 'ETH', 'SOL', 'LINK', 'BNB', 'HYPE', 'SUI', 'DOGE', 'PAXG', 'NEAR', 'ZRO', 'XMR', 'OP', 'ICP',
+        'ARB', 'SHIB', 'DASH', 'ALGO', 'FIL', 'INJ', 'XRP', 'ENA', 'ZEC', 'WLD', 'PUMP', 'PEPE', 'UNI'];
+      assertEqual(tickers.filter((t) => !L.idFor(t)), [], 'każdy coin ma id');
+      assertEqual([L.idFor('BTC'), L.idFor('pump'), L.idFor('CASH')], ['bitcoin', 'pump-fun', null]);
+    });
+
+    test('Live: zapytania po maksymalnie 20 coinów', () => {
+      const ids = Array.from({ length: 27 }, (_, i) => `c${i}`);
+      assertEqual(L.chunk(ids).map((part) => part.length), [20, 7]);
+    });
+
+    test('Live: odczyt cen z get-coin-markets (pomija błędne wpisy)', () => {
+      const payload = { coins: [
+        { id: 'bitcoin', currentPrice: 60000 },
+        { id: 'pepe', currentPrice: 0.0000034 },
+        { id: 'zly', currentPrice: null },
+        { id: 'ujemny', currentPrice: -1 },
+        null,
+      ] };
+      assertEqual(L.parseMarkets(payload), { bitcoin: 60000, pepe: 0.0000034 });
+      assertEqual(L.parseMarkets(null), {});
+      assertEqual(L.parseMarkets({ coins: 'x' }), {});
+    });
+
+    test('Live: odczyt ceny z get-coin-history', () => {
+      assertEqual(L.parseHistoryPrice({ id: 'bitcoin', date: '2026-11-17', price: 64840.87 }), 64840.87);
+      assertEqual(L.parseHistoryPrice({ price: 0 }), null);
+      assertEqual(L.parseHistoryPrice(undefined), null);
+    });
+
+    test('Live: ilość z wartości i ceny, wartość z ilości i ceny', () => {
+      assertEqual(L.quantityFromValue(1000, 50000), 0.02);
+      assertEqual(L.liveValue(0.02, 60000), 1200);
+      assertEqual(L.liveValue(1000000, 0.0000034), 3.4);
+      assertEqual([L.quantityFromValue(0, 100), L.quantityFromValue(100, 0), L.liveValue(1, null)], [null, null, null]);
+    });
+
+    test('Live: ilość liczona ponownie, gdy zmieni się wpisana wartość', () => {
+      assertEqual(L.needsQuantity(1000, null), true);
+      assertEqual(L.needsQuantity(1000, { qty: 0.02, basis: 1000 }), false);
+      assertEqual(L.needsQuantity(1500, { qty: 0.02, basis: 1000 }), true);
+      assertEqual(L.needsQuantity(null, null), false);
+    });
+
+    test('Live RSPS: ilość × cena, CASH bez zmian, brak ceny = wpisana wartość', () => {
+      const r = L.rspsLive([
+        { name: 'CASH', current: 500, holding: null },
+        { name: 'BTC', current: 1000, holding: { qty: 0.02, basis: 1000 } },
+        { name: 'ETH', current: 300, holding: null },                       // brak ilości -> wpisana wartość
+        { name: 'SOL', current: 200, holding: { qty: 2, basis: 150 } },     // nieaktualna ilość -> wpisana wartość
+        { name: 'LINK', current: null, holding: null },
+      ], { bitcoin: 60000, solana: 80 });
+      assertEqual(r.rows.BTC, { live: 1200, qty: 0.02, source: 'live' });
+      assertEqual([r.rows.CASH.source, r.rows.ETH.source, r.rows.SOL.source, r.rows.LINK.source], ['cash', 'entered', 'entered', 'none']);
+      assertEqual([r.total, r.liveCount], [2200, 1]);
+    });
+
+    test('Live SDCA: kupione BTC × cena + niezainwestowana gotówka', () => {
+      const s = L.sdcaLive([{ amount: 1000, btc: 0.02 }, { amount: 500, btc: 0.01 }], 60000, 3000);
+      assertEqual([s.btc, s.holdings, s.invested, s.cash, s.total, s.pending], [0.03, 1800, 1500, 1500, 3300, 0]);
+    });
+
+    test('Live SDCA: alokacja bez ceny zakupu liczona po kwocie, przekroczony budżet bez ujemnej gotówki', () => {
+      const s = L.sdcaLive([{ amount: 1000, btc: 0.02 }, { amount: 2500 }], 50000, 3000);
+      assertEqual([s.holdings, s.cash, s.total, s.pending], [3500, 0, 3500, 1]);
+      const noPrice = L.sdcaLive([{ amount: 1000, btc: 0.02 }], null, null);
+      assertEqual([noPrice.holdings, noPrice.cash, noPrice.total], [1000, 0, 1000]);
+    });
+
+    test('Live: zysk/strata względem kwoty zakupu', () => {
+      assertEqual(L.gain(1200, 1000), { change: 200, changePercent: 20 });
+      assertEqual(L.gain(900.05, 1000.1), { change: -100.05, changePercent: -10 });
+      assertEqual(L.gain(100, 0), { change: 100, changePercent: null });
+      assertEqual(L.gain(null, 100), null);
+    });
+
+    /* ---------- Lista zadań ---------- */
+    const T = window.TasksCalc;
+    const task = (id, deadline, extra = {}) => ({ id, title: `Zadanie ${id}`, deadline, done: false, createdAt: `2026-12-01T0${id.length}:00:00Z`, ...extra });
+
+    test('Zadania validateTask: poprawne dane (treść oczyszczona)', () => {
+      assertEqual(T.validateTask({ title: '  Zapłacić   rachunek ', deadline: '2026-12-05' }),
+        { ok: true, value: { title: 'Zapłacić rachunek', deadline: '2026-12-05' } });
+    });
+
+    test('Zadania validateTask: pusta treść, brak terminu, zła data, za długa treść', () => {
+      assertEqual(T.validateTask({ title: ' ', deadline: '' }).errors,
+        { title: 'Wpisz treść zadania.', deadline: 'Wybierz termin zadania.' });
+      assertEqual(T.validateTask({ title: 'A', deadline: '2026-02-30' }).errors, { deadline: 'Wybierz poprawną datę.' });
+      assertEqual(T.validateTask({ title: 'x'.repeat(201), deadline: '2026-12-05' }).errors.title, 'Zadanie może mieć najwyżej 200 znaków.');
+    });
+
+    test('Zadania: dni do terminu i stan (po terminie / dziś / później / wykonane)', () => {
+      const today = '2026-12-02';
+      assertEqual([T.daysUntil('2026-12-05', today), T.daysUntil('2026-12-02', today), T.daysUntil('2026-11-30', today)], [3, 0, -2]);
+      assertEqual(T.daysUntil('2027-01-01', '2026-12-31'), 1, 'przez koniec roku');
+      assertEqual([
+        T.deadlineStatus(task('a', '2026-11-30'), today),
+        T.deadlineStatus(task('b', '2026-12-02'), today),
+        T.deadlineStatus(task('c', '2026-12-09'), today),
+        T.deadlineStatus(task('d', '2026-11-01', { done: true }), today),
+      ], ['overdue', 'today', 'upcoming', 'done']);
+    });
+
+    test('Zadania: opis terminu po polsku', () => {
+      const today = '2026-12-02';
+      assertEqual(['2026-12-02', '2026-12-03', '2026-12-05', '2026-12-01', '2026-11-28'].map((d) => T.relativeLabel(d, today)),
+        ['dziś', 'jutro', 'za 3 dni', '1 dzień po terminie', '4 dni po terminie']);
+    });
+
+    test('Zadania: najbliższy termin na górze, po terminie najpierw, wykonane osobno', () => {
+      const list = [
+        task('later', '2026-12-20'),
+        task('late', '2026-11-25'),
+        task('done1', '2026-12-01', { done: true, doneAt: '2026-12-01T10:00:00Z' }),
+        task('soon', '2026-12-03'),
+        task('done2', '2026-11-20', { done: true, doneAt: '2026-12-02T09:00:00Z' }),
+        task('x', '2026-12-03'),   // ten sam termin co „soon”, dodane wcześniej (krótsze id -> wcześniejsza godzina)
+      ];
+      const sorted = T.sortTasks(list);
+      assertEqual(sorted.active.map((t) => t.id), ['late', 'x', 'soon', 'later']);
+      assertEqual(sorted.done.map((t) => t.id), ['done2', 'done1']);
+    });
+
+    test('Zadania: podsumowanie (niewykonane, po terminie, na dziś, wykonane)', () => {
+      const list = [task('a', '2026-11-30'), task('b', '2026-12-02'), task('c', '2026-12-09'), task('d', '2026-11-01', { done: true })];
+      assertEqual(T.summarizeTasks(list, '2026-12-02'), { active: 3, overdue: 1, today: 1, done: 1 });
+    });
+
+    test('Zadania: dodanie, edycja, usunięcie i oznaczanie jako wykonane bez zmiany oryginału', () => {
+      const list = [task('a', '2026-12-05')];
+      const added = T.upsertTask(list, task('b', '2026-12-06'));
+      const edited = T.upsertTask(added, { ...added[0], title: 'Nowa treść' });
+      assertEqual(edited.map((t) => [t.id, t.title]), [['a', 'Nowa treść'], ['b', 'Zadanie b']]);
+      const done = T.setDone(edited, 'b', true, '2026-12-02T12:00:00Z');
+      assertEqual([done[1].done, done[1].doneAt], [true, '2026-12-02T12:00:00Z']);
+      const undone = T.setDone(done, 'b', false);
+      assertEqual([undone[1].done, 'doneAt' in undone[1]], [false, false]);
+      assertEqual(T.removeTask(edited, 'a').map((t) => t.id), ['b']);
+      assertEqual(list.length, 1, 'oryginalna lista bez zmian');
+    });
+
+    /* ---------- Strona główna: zadania na dziś ---------- */
+    const localParts = (iso) => {
+      const d = new Date(iso);
+      const p2 = (n) => String(n).padStart(2, '0');
+      return { date: `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`, time: `${p2(d.getHours())}:${p2(d.getMinutes())}` };
+    };
+
+    test('Dziś: termin rozłożony na datę i godzinę (lokalnie)', () => {
+      assertEqual(T.deadlineParts('2026-12-02'), { date: '2026-12-02', time: null });
+      assertEqual(T.deadlineParts('2026-12-02T23:59'), { date: '2026-12-02', time: '23:59' }, 'czas lokalny bez przeliczania');
+      assertEqual(T.deadlineParts('2026-12-02 08:05:30'), { date: '2026-12-02', time: '08:05' });
+      assertEqual(T.deadlineParts('2026-12-02T22:59:00Z'), localParts('2026-12-02T22:59:00Z'), 'ze strefą – przeliczone na lokalną');
+      assertEqual(T.deadlineParts('2026-12-02T23:59:00+01:00'), localParts('2026-12-02T23:59:00+01:00'));
+      assertEqual([T.deadlineParts('2026-02-30'), T.deadlineParts('2026-12-02T25:00'), T.deadlineParts('jutro'), T.deadlineParts(null)], [null, null, null, null]);
+    });
+
+    test('Dziś: tylko zadania z dzisiejszą datą – „dziś 23:59” zostaje, inne daty odpadają', () => {
+      const list = [
+        task('a', '2026-12-02'),
+        task('b', '2026-12-02T23:59'),
+        task('c', '2026-12-02T00:00'),
+        task('d', '2026-12-01T23:59'),
+        task('e', '2026-12-03T00:00'),
+        task('f', '2026-12-03'),
+        task('g', '2026-11-25'),
+      ];
+      assertEqual(T.todayTasks(list, '2026-12-02').map((x) => [x.task.id, x.time]), [['c', '00:00'], ['b', '23:59'], ['a', null]]);
+    });
+
+    test('Dziś: termin ze strefą liczony według lokalnej daty użytkownika', () => {
+      const iso = '2026-12-02T12:00:00Z'; // w każdej strefie od UTC−11 do UTC+11 to 2 grudnia
+      const local = localParts(iso);
+      const r = T.todayTasks([task('z', iso)], local.date);
+      assertEqual(r.map((x) => [x.task.id, x.time]), [['z', local.time]]);
+      assertEqual(T.todayTasks([task('z', iso)], '1999-01-01'), []);
+    });
+
+    test('Zadania z godziną w terminie nie znikają i mają poprawny stan', () => {
+      const timed = task('t', '2026-12-02T23:59');
+      const list = T.upsertTask([timed], task('n', '2026-12-05'));
+      assertEqual(list.map((x) => x.id), ['t', 'n'], 'dodanie innego zadania nie usuwa zadania z godziną');
+      assertEqual([T.deadlineStatus(timed, '2026-12-02'), T.deadlineStatus(timed, '2026-12-03'), T.relativeLabel(timed.deadline, '2026-12-01')], ['today', 'overdue', 'jutro']);
+      assertEqual(T.sortTasks([task('late', '2026-12-02T23:59'), task('x', '2026-12-02'), task('early', '2026-12-02T08:00')]).active.map((x) => x.id), ['early', 'late', 'x']);
+    });
+
+    test('Dziś: wykonane po niewykonanych, pusta lub uszkodzona lista', () => {
+      const list = [task('a', '2026-12-02', { done: true }), task('b', '2026-12-02'), null, { id: 'x', title: ' ', deadline: '2026-12-02' }];
+      assertEqual(T.todayTasks(list, '2026-12-02').map((x) => x.task.id), ['b', 'a']);
+      assertEqual([T.todayTasks([], '2026-12-02'), T.todayTasks(undefined, '2026-12-02')], [[], []]);
+    });
+
+    /* ---------- Opis zadania ---------- */
+    test('Opis: stare zadanie bez opisu ma pusty opis (bez błędów)', () => {
+      assertEqual([T.taskDescription(task('a', '2026-12-05')), T.taskDescription({ ...task('b', '2026-12-05'), description: 7 }), T.taskDescription(null)], ['', '', '']);
+      assertEqual(T.taskDescription({ ...task('c', '2026-12-05'), description: 'Kupić bilety' }), 'Kupić bilety');
+    });
+
+    test('Opis: oczyszczanie, pusty opis dozwolony, limit długości', () => {
+      assertEqual(T.normalizeDescription('  Linia 1  \r\nLinia 2   \n\n'), { ok: true, value: 'Linia 1\nLinia 2' });
+      assertEqual(T.normalizeDescription('   '), { ok: true, value: '' });
+      assertEqual(T.normalizeDescription(undefined), { ok: true, value: '' });
+      assertEqual(T.normalizeDescription('x'.repeat(5000)).ok, true);
+      assertEqual(T.normalizeDescription('x'.repeat(5001)), { ok: false, error: 'Opis może mieć najwyżej 5000 znaków.' });
+    });
+
+    test('Opis: zapis do zadania, reszta listy bez zmian', () => {
+      const list = [task('a', '2026-12-05'), task('b', '2026-12-06')];
+      const next = T.setDescription(list, 'b', 'Szczegóły\nw dwóch liniach', '2026-12-02T12:00:00Z');
+      assertEqual([next[1].description, next[1].updatedAt, next[0].description], ['Szczegóły\nw dwóch liniach', '2026-12-02T12:00:00Z', undefined]);
+      assertEqual(list[1].description, undefined, 'oryginalna lista bez zmian');
+      const added = T.upsertTask(next, { ...task('c', '2026-12-07'), description: 'Nowe z opisem' });
+      assertEqual(added.map((t) => T.taskDescription(t)), ['', 'Szczegóły\nw dwóch liniach', 'Nowe z opisem']);
+    });
+
+    test('Zapis nie usuwa zadań bez terminu', () => {
+      const undated = { id: 'u', title: 'Bez terminu', done: false };
+      const list = [undated, task('a', '2026-12-05')];
+      assertEqual(T.upsertTask(list, task('b', '2026-12-06')).map((t) => t.id), ['u', 'a', 'b']);
+      assertEqual(T.setDone(list, 'a', true, 'x').map((t) => t.id), ['u', 'a']);
+      assertEqual(T.removeTask(list, 'a').map((t) => t.id), ['u']);
+      assertEqual(T.setDescription(list, 'u', 'opis', 'x')[0].description, 'opis');
+    });
+
+    /* ---------- Kalendarz ---------- */
+    test('Kalendarz: siatka miesiąca od poniedziałku (grudzień 2026, luty 2026)', () => {
+      const dec = T.monthGrid(2026, 11);
+      assertEqual([dec.length, dec[0][0].date, dec[0][0].inMonth, dec[0][1].date, dec.at(-1).at(-1).date], [5, '2026-11-30', false, '2026-12-01', '2027-01-03']);
+      assertEqual(dec.flat().filter((d) => d.inMonth).length, 31);
+      const feb = T.monthGrid(2026, 1); // 1 lutego 2026 to niedziela
+      assertEqual([feb[0][6].date, feb[0][6].inMonth, feb.flat().filter((d) => d.inMonth).length], ['2026-02-01', true, 28]);
+      assertEqual(T.monthGrid(2027, 1).length, 4, 'luty 2027 zaczyna się w poniedziałek – 4 tygodnie');
+    });
+
+    test('Kalendarz: zmiana miesiąca, także przez granicę roku', () => {
+      assertEqual(T.shiftMonth({ year: 2026, month: 11 }, 1), { year: 2027, month: 0 });
+      assertEqual(T.shiftMonth({ year: 2026, month: 0 }, -1), { year: 2025, month: 11 });
+      assertEqual(T.shiftMonth({ year: 2026, month: 5 }, -13), { year: 2025, month: 4 });
+    });
+
+    test('Kalendarz: zadania w swoich dniach, kilka w jednym dniu, bez terminu osobno', () => {
+      const list = [
+        task('a', '2026-12-05'),
+        task('b', '2026-12-05T09:00'),
+        task('c', '2026-12-05T08:30', { done: true }),
+        task('d', '2026-12-24'),
+        { id: 'u', title: 'Bez terminu', done: false },
+        { id: 'z', title: 'Zła data', deadline: '2026-02-30', done: false },
+        null,
+      ];
+      const r = T.calendarTasks(list);
+      assertEqual(Object.keys(r.byDate).sort(), ['2026-12-05', '2026-12-24']);
+      assertEqual(r.byDate['2026-12-05'].map((x) => [x.task.id, x.time]), [['c', '08:30'], ['b', '09:00'], ['a', null]]);
+      assertEqual(r.undated.map((t) => t.id), ['u', 'z']);
+      assertEqual(T.calendarTasks(undefined), { byDate: {}, undated: [] });
+    });
+
+    test('Zadania: normalizacja pomija uszkodzone dane', () => {
+      const good = task('a', '2026-12-05');
+      assertEqual(T.normalizeTasks([good, null, { id: 'b' }, task('c', 'zła'), { ...good, id: 'd', title: ' ' }]), [good]);
+      assertEqual(T.normalizeTasks(undefined), []);
+    });
+
+    /* ---------- Budżet ---------- */
+    const B = window.BudgetCalc;
+    const bEntry = (id, amount, date, extra = {}) => ({ id, amount, description: `Wpis ${id}`, date, createdAt: '2026-01-01T10:00:00Z', ...extra });
+    const bill = (id, amount, frequency, nextDate, createdAt = '2026-01-01T10:00:00Z') => ({ id, name: `Opłata ${id}`, amount, frequency, nextDate, createdAt });
+
+    test('Budżet validateEntry: poprawny wpis (tekst oczyszczony, kwota zaokrąglona)', () => {
+      assertEqual(B.validateEntry({ amount: 4500.555, description: '  Wypłata   grudzień ', date: '2026-12-10' }),
+        { ok: true, value: { amount: 4500.56, description: 'Wypłata grudzień', date: '2026-12-10' } });
+    });
+
+    test('Budżet validateEntry: brak kwoty, kwota ujemna/zero, brak opisu, zła data', () => {
+      assertEqual(B.validateEntry({ amount: null, description: '', date: '' }, 'źródło').errors,
+        { amount: 'Wpisz kwotę.', description: 'Wpisz źródło.', date: 'Wybierz datę.' });
+      assertEqual(B.validateEntry({ amount: -10, description: 'A', date: '2026-02-30' }).errors,
+        { amount: 'Kwota musi być większa od zera.', date: 'Wybierz poprawną datę.' });
+      assertEqual(B.validateEntry({ amount: 0, description: 'A', date: '12.10.2026' }).errors,
+        { amount: 'Kwota musi być większa od zera.', date: 'Wybierz poprawną datę.' });
+      assertEqual(B.validateEntry({ amount: NaN, description: 'x'.repeat(121), date: '2026-12-01' }).errors,
+        { amount: 'Wpisz poprawną kwotę.', description: 'Najwyżej 120 znaków.' });
+    });
+
+    test('Budżet: wpisy z miesiąca (najnowsze na górze), suma w groszach, pomija uszkodzone', () => {
+      const list = [bEntry('a', 0.1, '2026-12-01'), bEntry('b', 0.2, '2026-12-15'), bEntry('c', 100, '2026-11-30'),
+        bEntry('d', 5, '2027-12-05'), null, { id: 'e', amount: -5, description: 'x', date: '2026-12-02' }, bEntry('f', 1, '2026-12-31')];
+      const december = B.entriesInMonth(list, 2026, 11);
+      assertEqual(december.map((x) => x.id), ['f', 'b', 'a']);
+      assertEqual(B.sumAmounts(december), 1.3, '0,1 + 0,2 + 1 bez błędu ułamków');
+      assertEqual(B.entriesInMonth(undefined, 2026, 11), []);
+    });
+
+    test('Budżet validateRecurring: poprawne i błędne dane', () => {
+      assertEqual(B.validateRecurring({ name: ' Czynsz ', amount: 2100, frequency: 'monthly', nextDate: '2026-12-10' }),
+        { ok: true, value: { name: 'Czynsz', amount: 2100, frequency: 'monthly', nextDate: '2026-12-10' } });
+      assertEqual(B.validateRecurring({ name: '', amount: -1, frequency: 'daily', nextDate: '' }).errors, {
+        name: 'Wpisz nazwę.', amount: 'Kwota musi być większa od zera.', frequency: 'Wybierz częstotliwość.', nextDate: 'Wybierz datę następnej płatności.',
+      });
+      assertEqual(B.validateRecurring({ name: 'A', amount: 1, frequency: 'yearly', nextDate: '2026-13-01' }).errors, { nextDate: 'Wybierz poprawną datę.' });
+    });
+
+    test('Budżet: płatności miesięczne, kwartalne i roczne w danym miesiącu', () => {
+      const rent = bill('r', 2000, 'monthly', '2026-12-10');
+      assertEqual(B.recurringOccurrences(rent, 2026, 11), ['2026-12-10']);
+      assertEqual(B.recurringOccurrences(rent, 2027, 2), ['2027-03-10'], 'kolejne miesiące');
+      assertEqual(B.recurringOccurrences(rent, 2026, 10), [], 'przed pierwszą płatnością nic');
+      assertEqual(B.recurringOccurrences({ ...rent, nextDate: '2027-01-10', firstDate: '2026-11-10' }, 2026, 10), ['2026-11-10'],
+        'po przesunięciu następnej płatności wcześniejsze miesiące zostają');
+      const quarterly = bill('q', 300, 'quarterly', '2026-12-05');
+      assertEqual([10, 11, 0, 1, 2].map((m) => B.recurringOccurrences(quarterly, m >= 10 ? 2026 : 2027, m).length), [0, 1, 0, 0, 1]);
+      const yearly = bill('y', 99, 'yearly', '2027-01-20');
+      assertEqual(B.recurringOccurrences(yearly, 2027, 0), ['2027-01-20']);
+      assertEqual(B.recurringOccurrences(yearly, 2027, 6), []);
+    });
+
+    test('Budżet: płatność 31. dnia w krótszym miesiącu wypada w ostatnim dniu', () => {
+      const item = bill('x', 50, 'monthly', '2027-01-31');
+      assertEqual(B.recurringOccurrences(item, 2027, 1), ['2027-02-28']);
+      assertEqual(B.recurringOccurrences(item, 2028, 1), ['2028-02-29'], 'rok przestępny');
+      assertEqual(B.recurringOccurrences(item, 2027, 3), ['2027-04-30']);
+    });
+
+    test('Budżet: płatności tygodniowe i co 2 tygodnie (kilka w miesiącu)', () => {
+      const weekly = bill('w', 40, 'weekly', '2026-12-03');
+      assertEqual(B.recurringOccurrences(weekly, 2026, 11), ['2026-12-03', '2026-12-10', '2026-12-17', '2026-12-24', '2026-12-31']);
+      assertEqual(B.recurringOccurrences(weekly, 2027, 0), ['2027-01-07', '2027-01-14', '2027-01-21', '2027-01-28']);
+      const biweekly = bill('b', 40, 'biweekly', '2026-12-10');
+      assertEqual(B.recurringOccurrences(biweekly, 2026, 11), ['2026-11-26', '2026-12-10', '2026-12-24'].slice(1));
+    });
+
+    test('Budżet: rozliczenie nie liczy się przed pierwszą płatnością', () => {
+      const item = { ...bill('n', 100, 'monthly', '2027-01-10'), firstDate: '2027-01-10' };
+      assertEqual(B.recurringOccurrences(item, 2026, 11), [], 'następna płatność w styczniu – grudzień bez opłaty');
+      assertEqual(B.recurringOccurrences(item, 2027, 0), ['2027-01-10']);
+      const weekly = { ...bill('w', 10, 'weekly', '2026-12-17'), firstDate: '2026-12-10' };
+      assertEqual(B.recurringOccurrences(weekly, 2026, 11), ['2026-12-10', '2026-12-17', '2026-12-24', '2026-12-31']);
+    });
+
+    test('Budżet: najbliższa płatność (data zapisana mogła już minąć)', () => {
+      assertEqual(B.nextOccurrence(bill('a', 1, 'monthly', '2026-12-10'), '2026-12-04'), '2026-12-10');
+      assertEqual(B.nextOccurrence(bill('a', 1, 'monthly', '2026-10-10'), '2026-12-04'), '2026-12-10');
+      assertEqual(B.nextOccurrence(bill('a', 1, 'monthly', '2026-10-01'), '2026-12-04'), '2027-01-01');
+      assertEqual(B.nextOccurrence(bill('a', 1, 'weekly', '2026-11-26'), '2026-12-04'), '2026-12-10');
+      assertEqual(B.nextOccurrence(bill('a', 1, 'yearly', '2025-03-15'), '2026-12-04'), '2027-03-15');
+      assertEqual(B.nextOccurrence(bill('a', 1, 'monthly', '2026-12-04'), '2026-12-04'), '2026-12-04', 'dziś');
+    });
+
+    test('Budżet: podsumowanie miesiąca (dochody − oszczędności − rozliczenia)', () => {
+      const s = B.monthlySummary({
+        incomes: [bEntry('i1', 5000, '2026-12-10'), bEntry('i2', 300.5, '2026-12-20'), bEntry('i3', 999, '2026-11-10')],
+        savings: [bEntry('s1', 1000, '2026-12-11')],
+        recurring: [bill('r', 2000, 'monthly', '2026-12-10'), bill('w', 40, 'weekly', '2026-12-03')],
+        goal: 2000,
+      }, 2026, 11);
+      assertEqual(s, { income: 5300.5, expenses: 0, saved: 1000, recurring: 2200, recurringCount: 6, left: 2100.5,
+        savingsRate: 18.87, goal: 2000, goalProgress: 50 });
+    });
+
+    test('Budżet: zwykłe wydatki z miesiąca odejmują się od tego, co zostaje', () => {
+      const s = B.monthlySummary({
+        incomes: [bEntry('i', 4000, '2026-12-01')],
+        expenses: [bEntry('e1', 250.4, '2026-12-03'), bEntry('e2', 99.6, '2026-12-20'), bEntry('e3', 500, '2026-11-30'), bEntry('e4', -5, '2026-12-01')],
+        savings: [bEntry('s', 500, '2026-12-05')],
+        recurring: [bill('r', 1000, 'monthly', '2026-12-10')],
+      }, 2026, 11);
+      assertEqual([s.expenses, s.left, s.savingsRate], [350, 2150, 12.5]);
+    });
+
+    test('Budżet: podsumowanie pustego miesiąca i ujemne „zostaje”', () => {
+      assertEqual(B.monthlySummary({}, 2026, 11), { income: 0, expenses: 0, saved: 0, recurring: 0, recurringCount: 0, left: 0,
+        savingsRate: null, goal: null, goalProgress: null });
+      const s = B.monthlySummary({ incomes: [], savings: [bEntry('s', 100, '2026-12-01')], recurring: [bill('r', 50.25, 'monthly', '2026-12-01')], goal: -5 }, 2026, 11);
+      assertEqual([s.left, s.savingsRate, s.goal], [-150.25, null, null]);
+    });
+
+    test('Budżet: dodawanie, edycja i usuwanie po id', () => {
+      const list = [bEntry('a', 1, '2026-12-01')];
+      const added = B.upsertById(list, bEntry('b', 2, '2026-12-02'));
+      assertEqual(added.map((x) => x.id), ['a', 'b']);
+      assertEqual(B.upsertById(added, bEntry('a', 7, '2026-12-01')).map((x) => x.amount), [7, 2]);
+      assertEqual(B.removeById(added, 'a').map((x) => x.id), ['b']);
+      assertEqual(B.upsertById(null, bEntry('c', 1, '2026-12-01')).length, 1);
+      assertEqual(list.length, 1, 'oryginał bez zmian');
+    });
+
+    /* ---------- Wyświetlenie wyników ---------- */
+    const failed = results.filter((r) => !r.ok).length;
+    const summary = document.getElementById('summary');
+    summary.textContent = failed === 0
+      ? `Wszystkie testy zaliczone (${results.length}).`
+      : `Niezaliczone testy: ${failed} z ${results.length}.`;
+    summary.className = failed === 0 ? 'is-ok' : 'is-fail';
+
+    document.getElementById('results').replaceChildren(...results.map((r) => {
+      const li = document.createElement('li');
+      li.className = r.ok ? 'ok' : 'fail';
+      li.textContent = r.name;
+      if (!r.ok) {
+        const err = document.createElement('span');
+        err.className = 'error';
+        err.textContent = r.error;
+        li.append(err);
+      }
+      return li;
+    }));
+  </script>
+</body>
+</html>
